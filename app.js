@@ -14,7 +14,7 @@ const GAMES = {
     vars: ['Normal', 'Holo', 'Reverse Holo', '1. Edition'],
     ocrLangs: 'eng',
     store: 'kb_pkmn',
-    zones: [[0, .885, .62, .115, 'code'], [.38, .885, .62, .115, 'code']],
+    zones: [[0, .885, .62, .115, 'code'], [.38, .885, .62, .115, 'code'], [.06, .025, .62, .075, 'title']],
     hint: 'Nummer unten auf der Karte muss im Rahmen gut lesbar sein.'
   },
   mtg: {
@@ -100,6 +100,14 @@ function pParse(text) {
   const seen = new Set(); found = found.filter(h => !seen.has(h.uid) && seen.add(h.uid));
   return { list: found, sure: found.length === 1 ? found[0] : null, lang };
 }
+/* Sprache aus dem gelesenen Namen: ähnelt er eher dem deutschen oder dem englischen Namen? */
+function langFromTitle(title, h) {
+  const t = norm(title); if (t.length < 3 || !h || !h.de || !h.en || norm(h.de) === norm(h.en)) return '';
+  const sim = s2 => { const b = norm(s2); let best = 0; for (const line of title.split('\n')) { const a = norm(line); if (a.length >= 3) best = Math.max(best, 1 - lev(a, b) / Math.max(a.length, b.length)); } return best; };
+  const de = sim(h.de), en = sim(h.en);
+  if (Math.max(de, en) < 0.55 || Math.abs(de - en) < 0.1) return '';
+  return de > en ? 'Deutsch' : 'Englisch';
+}
 
 /* ---- Magic: Name + Set-Kürzel lesen ---- */
 function lev(a, b) {
@@ -143,10 +151,10 @@ function mParse(title, bottom) {
     list = (D.byName.get(name.i) || []).slice();
     if (list.length === 1) sure = list[0];
   }
-  if (name?.lang === 'de' && !lang) lang = 'Deutsch';
+  if (name && !lang) { const n = D.names[name.i]; if (name.lang === 'de') lang = 'Deutsch'; else if (n.de && norm(n.de) !== n.ne) lang = 'Englisch'; }
   const hits = list.map(hitFromM).sort(byDate);
   if (code) hits.sort((a, b) => (b.setcode === code) - (a.setcode === code));
-  return { list: hits, sure: sure ? hitFromM(sure) : null, lang };
+  return { list: hits, sure: sure ? hitFromM(sure) : null, lang, name: name ? { i: name.i, label: (lang === 'Englisch' ? D.names[name.i].en : (D.names[name.i].de || D.names[name.i].en)) } : null, code };
 }
 
 /* ================= Sammlung (auf dem Gerät) ================= */
@@ -168,9 +176,10 @@ function deckAdd(d, k, c, n = 1) {
   const e = d.cards[k] || { anzahl: 0, name: c.name, name_en: c.name_en, setcode: c.setcode, nummer: c.nummer, edition: c.edition };
   e.anzahl += n; d.cards[k] = e;
 }
-let lastAdd = null;
+let lastAdd = null, lastLang = '';
+const langPref = () => $('optLang').value === 'auto' ? (lastLang || 'Deutsch') : $('optLang').value;
 function addCard(h, opts = {}) {
-  const lang = opts.lang || $('optLang').value;
+  const lang = opts.lang || langPref();
   const variante = opts.variante || $('optVar').value;
   const name = (lang === 'Deutsch' && h.de) ? h.de : (h.en || h.de);
   const c = { name, name_en: h.en, name_de: h.de, edition: h.edition, edition_en: h.edition_en, setcode: h.setcode, serie: h.serie, nummer: h.nummer, seltenheit: h.seltenheit, variante, sprache: lang };
@@ -210,7 +219,7 @@ function feedback() {
 function msg(t, err) { $('msg').textContent = t; $('msg').style.color = err ? 'var(--hot)' : ''; }
 function status(t) { $('status').textContent = t; }
 function hitHTML(h, i) {
-  const lang = $('optLang').value, show = (lang === 'Deutsch' && h.de) ? h.de : (h.en || h.de);
+  const lang = langPref(), show = (lang === 'Deutsch' && h.de) ? h.de : (h.en || h.de);
   const other = show !== h.en && h.en ? ' <small style="display:inline">(' + esc(h.en) + ')</small>' : '';
   return `<button class="hit" data-h="${i}"><span class="nr">${h.setcode ? esc(h.setcode) + '<br>' : ''}${esc(h.nummer)}</span>
     <span>${esc(show)}${other}<small>${esc(h.edition)} · ${esc(h.year)}${h.seltenheit ? ' · ' + esc(h.seltenheit) : ''}</small></span><span class="plus" aria-hidden="true">+</span></button>`;
@@ -221,9 +230,9 @@ function showHits(list, note) {
   $('hits').innerHTML = (note ? `<div class="muted">${esc(note)}</div>` : '') + list.slice(0, 20).map(hitHTML).join('') + (list.length ? '<button id="btnNone">Keine davon – weiter scannen</button>' : '');
 }
 $('hits').addEventListener('click', e => {
-  if (e.target.id === 'btnNone') { showHits([]); choosing = false; return; }
+  if (e.target.id === 'btnNone') { resetScan(); return; }
   const b = e.target.closest('[data-h]'); if (!b) return;
-  addCard(hitList[+b.dataset.h]); showHits([]); choosing = false; addedUid = hitList[+b.dataset.h]?.uid || addedUid;
+  const h = hitList[+b.dataset.h]; addCard(h); addedUid = h?.uid || addedUid; resetScan(true); $('cam').scrollIntoView({ behavior: 'smooth' });
 });
 $('found').addEventListener('click', e => { const b = e.target.closest('[data-h]'); if (b) addCard(foundList[+b.dataset.h]); });
 
@@ -316,7 +325,7 @@ function renderSetView() {
     const k = (game === 'mtg' ? c.setcode : c.edition) + '|' + c.nummer;
     have.set(k, (have.get(k) || 0) + (+c.anzahl || 0));
   }
-  const onlyMiss = $('onlyMissing').checked, lang = $('optLang').value;
+  const onlyMiss = $('onlyMissing').checked, lang = langPref();
   let got = 0;
   const rows = hits.map((h, i) => {
     const n = have.get((game === 'mtg' ? h.setcode : h.edition) + '|' + h.nummer) || 0; if (n) got++;
@@ -504,6 +513,7 @@ const hint = () => fastOn() ? 'Set-Kürzel und Nummer unten links müssen im Rah
 const fastOn = () => game === 'mtg' && $('optFast').checked;
 const activeZones = (g = game) => GAMES[g].zones.filter(z => !(g === 'mtg' && $('optFast').checked && z[4] === 'title'));
 function drawZones() {
+  if (lock) { const z = LOCKZONE; $('zones').innerHTML = `<div class="zone big" style="left:${z[0] * 100}%;top:${z[1] * 100}%;width:${z[2] * 100}%;height:${z[3] * 100}%"><span>Set-Kürzel + Nummer hier hinein</span></div>`; return; }
   $('zones').innerHTML = activeZones().map((z, i) => `<div class="zone" id="z${i}" style="left:${z[0] * 100}%;top:${z[1] * 100}%;width:${z[2] * 100}%;height:${z[3] * 100}%"><span>${ZLABEL[z[4]]}</span></div>`).join('');
 }
 async function recognizeFrame() {
@@ -519,6 +529,7 @@ async function recognizeFrame() {
   }
   if (g !== game) return null;
   const r = g === 'pkmn' ? pParse(texts.code) : mParse(texts.title, texts.code);
+  if (g === 'pkmn' && !r.lang && r.sure) r.lang = langFromTitle(texts.title, r.sure);
   r.shots = shots;
   return r;
 }
@@ -534,14 +545,14 @@ function showLive(r) {
     const z = $('z' + i); if (z) z.classList.toggle('ok', !!s.text && s.conf > 50);
   });
   const res = $('liveResult');
-  if (r.sure) { res.textContent = '→ Erkannt: ' + ((r.sure.de && $('optLang').value === 'Deutsch') ? r.sure.de : r.sure.en) + ' · ' + r.sure.edition + ' · ' + r.sure.nummer; res.className = 'liveRes good'; }
+  if (r.sure) { res.textContent = '→ Erkannt: ' + ((r.sure.de && langPref() === 'Deutsch') ? r.sure.de : r.sure.en) + ' · ' + r.sure.edition + ' · ' + r.sure.nummer + (r.lang ? ' · ' + r.lang : ''); res.className = 'liveRes good'; }
   else if (r.list.length) { res.textContent = '→ ' + r.list.length + ' mögliche Karten – noch nicht eindeutig'; res.className = 'liveRes'; }
   else { res.textContent = '→ Noch keine Karte erkannt. ' + hint(); res.className = 'liveRes bad'; }
   $('liveAge').textContent = new Date().toLocaleTimeString('de-DE');
 }
 
 /* ================= Kamera + Scan-Schleife ================= */
-let stream = null, scanning = false, paused = false, choosing = false, addedUid = null, torch = false, wake = null;
+let lock = null, stream = null, scanning = false, paused = false, choosing = false, addedUid = null, torch = false, wake = null;
 let prevKey = '', same = 0, empty = 0;
 $('btnStart').addEventListener('click', startCam);
 async function startCam() {
@@ -575,12 +586,13 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && sca
 async function loop() {
   while (scanning) {
     if (paused || choosing || curPage !== 'scan' || !$('video').videoWidth) { await sleep(300); continue; }
+    if (lock) { await lockStep(); continue; }
     status('Suche Karte … ' + hint());
     let r;
     try { r = await recognizeFrame(); } catch { await sleep(500); continue; }
     if (!r || !scanning) continue;
     showLive(r);
-    if (r.lang) $('optLang').value = r.lang;
+    if (r.lang) lastLang = r.lang;
     const key = r.sure ? r.sure.uid : (r.list.length ? 'multi:' + r.list.slice(0, 3).map(h => h.uid).join(',') : '');
     if (!key) { if (++empty >= 2) { addedUid = null; prevKey = ''; } same = 0; continue; }
     empty = 0; same = key === prevKey ? same + 1 : 1; prevKey = key;
@@ -591,13 +603,51 @@ async function loop() {
         addCard(r.sure); addedUid = r.sure.uid; flash();
         status('Eingetragen! Nächste Karte – oder dieselbe kurz rausnehmen, um sie nochmal zu zählen.');
       } else { choosing = true; showHits([r.sure], 'Erkannt – antippen zum Eintragen.'); }
+    } else if (game === 'mtg' && r.name && !fastOn()) {
+      lock = { name: r.name, list: r.list, tries: 0 };
+      drawZones();
+      showHits(r.list, 'Name erkannt: ' + r.name.label + ' (' + r.list.length + ' Editionen). Geh jetzt mit der Kamera näher an Set-Kürzel und Nummer unten links – oder tipp die Edition an.');
+      status('„' + r.name.label + '“ erkannt – jetzt Set-Kürzel + Nummer in den Kasten halten');
     } else {
       choosing = true;
       showHits(r.list, game === 'mtg' ? 'Welche Edition? Das Set-Symbol steht rechts in der Kartenmitte.' : 'Mehrere Editionen haben diese Nummer – welche ist es?');
       status('Bitte unten auswählen.');
+      $('hits').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   }
 }
+/* Name steht fest: nur noch Set-Kürzel + Nummer im Kasten lesen und den passenden Druck auswählen */
+const LOCKZONE = [.04, .36, .92, .28, 'code'];
+async function lockStep() {
+  const L = lock, w = await getOCR('mtg');
+  await w.setParameters({ tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/•· ', tessedit_pageseg_mode: '11' });
+  const cv = grab(LOCKZONE);
+  const { data } = await w.recognize(cv);
+  if (lock !== L || !scanning) return;
+  const T = data.text.toUpperCase().replace(/[•·*.]/g, ' ');
+  const tokens = T.match(/\b[A-Z0-9]{2,5}\b/g) || [];
+  const nums = [...T.matchAll(/\b(\d{1,4})\b/g)].map(m => parseInt(m[1], 10));
+  const codes = new Set(L.list.map(h => h.setcode));
+  const code = tokens.find(t => codes.has(t)) || '';
+  let m = L.list.filter(h => (!code || h.setcode === code) && (!nums.length || nums.includes(parseInt(h.nummer, 10))));
+  if (!code && !nums.length) m = [];
+  if (!code && m.length > 1) m = [];
+  const lng = tokens.map(t => LANGCODE[t]).find(Boolean); if (lng) lastLang = lng;
+  showLive({ shots: [{ cv, label: 'Set-Kürzel + Nummer', text: data.text.trim(), conf: Math.round(data.confidence || 0) }], sure: m.length === 1 ? m[0] : null, list: m.length > 1 ? m : [], lang: lng || '' });
+  if (m.length === 1) {
+    const h = m[0]; lock = null; drawZones(); showHits([]);
+    if ($('optAuto').checked) { addCard(h); addedUid = h.uid; flash(); status('Eingetragen! Nächste Karte.'); }
+    else { choosing = true; showHits([h], 'Gefunden – antippen zum Eintragen.'); $('hits').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    prevKey = h.uid; same = 2;
+  } else status(code ? 'Set ' + code + ' erkannt – Nummer noch nicht lesbar' : '„' + L.name.label + '“ – Set-Kürzel + Nummer in den Kasten halten');
+}
+function resetScan(quiet) {
+  lock = null; choosing = false; prevKey = ''; same = 0; empty = 0;
+  if (!quiet) addedUid = null;
+  showHits([]); drawZones(); $('live').hidden = true;
+  if (!quiet) { msg(''); status(scanning ? 'Bereit – Karte in den Rahmen halten.' : ''); }
+}
+$('btnReset').addEventListener('click', () => resetScan());
 if (location.hash === '#debug') window.KSD = { grab, guideInVideo, getOCR, zones: () => G().zones };
 function flash() { $('guide').classList.add('hit'); setTimeout(() => $('guide').classList.remove('hit'), 700); }
 
@@ -615,14 +665,14 @@ for (const b of document.querySelectorAll('nav.bottom button')) b.addEventListen
 
 /* ================= Spiel wechseln ================= */
 function fillOpts() {
-  $('optLang').innerHTML = G().langs.map(l => `<option>${esc(l)}</option>`).join('');
+  $('optLang').innerHTML = '<option value="auto">Automatisch (Deutsch/Englisch)</option>' + G().langs.map(l => `<option>${esc(l)}</option>`).join('');
   $('optVar').innerHTML = G().vars.map(l => `<option>${esc(l)}</option>`).join('');
 }
 async function setGame(g) {
   game = g; document.body.dataset.game = g;
   for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-pressed', b.dataset.game === g);
   $('fastRow').hidden = g !== 'mtg';
-  fillOpts(); let dk = ''; try { dk = localStorage.getItem('kb_deck_' + g) || ''; } catch {} fillDeckPick(dk); renderDecks(); drawZones(); showHits([]); choosing = false; addedUid = null; prevKey = ''; $('found').innerHTML = ''; $('find').value = '';
+  lock = null; fillOpts(); let dk = ''; try { dk = localStorage.getItem('kb_deck_' + g) || ''; } catch {} fillDeckPick(dk); renderDecks(); drawZones(); showHits([]); choosing = false; addedUid = null; prevKey = ''; $('found').innerHTML = ''; $('find').value = '';
   $('find').disabled = true; $('dbInfo').textContent = 'Datenbank wird geladen …';
   renderColl();
   try {
@@ -638,7 +688,7 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '5 (13.12.2026)';
+const VERSION = '6 (13.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 if ('serviceWorker' in navigator) {
   const had = !!navigator.serviceWorker.controller;

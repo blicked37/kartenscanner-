@@ -39,6 +39,7 @@ header h1{font-size:22px;font-weight:800}
 .guide.hit{border-color:#3ddc84}
 .zone{position:absolute;border:2px dashed var(--gold);border-radius:4px}
 .zone span{position:absolute;top:-1.5em;left:0;font-size:11px;color:var(--gold);background:rgba(0,0,0,.6);padding:0 4px;border-radius:3px;white-space:nowrap}
+.zone.big{border-width:3px;border-color:#3ddc84}.zone.big span{color:#3ddc84;font-size:13px}
 .zone.ok{border-color:#3ddc84;border-style:solid}.zone.ok span{color:#3ddc84}
 .live{margin-top:12px;border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:var(--field)}
 .liveHead{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
@@ -141,6 +142,7 @@ body.deckon .deckbar{outline:2px solid var(--main)}
     </div>
   </div>
   <div class="over" id="over" hidden>
+    <button id="btnReset">Neu scannen</button>
     <button id="btnPause">Pause</button>
     <button id="btnTorch" hidden>Licht</button>
     <button id="btnStop">Kamera aus</button>
