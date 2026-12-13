@@ -1,0 +1,447 @@
+'use strict';
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const norm = s => String(s).toLowerCase().replace(/ß/g, 'ss').normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '');
+const keyOf = c => [c.setcode || c.edition, c.nummer, c.variante, c.sprache]
+  .map(v => String(v || '-').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || '-').join('_');
+
+/* ================= Spiele ================= */
+const GAMES = {
+  pkmn: {
+    langs: ['Deutsch', 'Englisch', 'Japanisch', 'Französisch', 'Sonstige'],
+    vars: ['Normal', 'Holo', 'Reverse Holo', '1. Edition'],
+    ocrLangs: 'eng',
+    store: 'kb_pkmn',
+    zones: [[0, .885, .62, .115, 'code'], [.38, .885, .62, .115, 'code']],
+    hint: 'Nummer unten auf der Karte muss im Rahmen gut lesbar sein.'
+  },
+  mtg: {
+    langs: ['Deutsch', 'Englisch', 'Französisch', 'Italienisch', 'Spanisch', 'Japanisch', 'Sonstige'],
+    vars: ['Normal', 'Foil', 'Etched Foil'],
+    ocrLangs: ['deu', 'eng'],
+    store: 'kb_mtg',
+    zones: [[.04, .03, .74, .085, 'title'], [.02, .885, .6, .1, 'code']],
+    hint: 'Name oben und Set-Kürzel unten links müssen im Rahmen gut lesbar sein.'
+  }
+};
+let game = 'pkmn';
+const G = () => GAMES[game];
+const LANGCODE = { DE: 'Deutsch', EN: 'Englisch', FR: 'Französisch', IT: 'Italienisch', SP: 'Spanisch', ES: 'Spanisch', JP: 'Japanisch', JA: 'Japanisch' };
+
+/* ================= Datenbanken ================= */
+const DB = {};
+const RAR_P = { 'Common': 'Häufig', 'Uncommon': 'Nicht so häufig', 'Rare': 'Selten', 'Rare Holo': 'Holo-Selten', 'Double rare': 'Doppelselten', 'Ultra Rare': 'Ultra-Selten', 'Hyper rare': 'Hyper Rare', 'Secret Rare': 'Geheim-Selten', 'None': '' };
+const RAR_M = { c: 'Common', u: 'Uncommon', r: 'Rare', m: 'Mythic', s: 'Special', b: 'Bonus' };
+
+async function loadDB(g) {
+  if (DB[g]) return DB[g];
+  const d = await (await fetch('data/' + (g === 'pkmn' ? 'pokemon' : 'magic') + '.json')).json();
+  if (g === 'pkmn') {
+    const sets = d.sets;
+    const digits = s => { const m = String(s).match(/\d+/); return m ? +m[0] : NaN; };
+    const cards = d.cards.map(c => ({ set: sets[c[0]], id: c[1], de: c[2], en: c[3], rar: c[4], var: c[5] ? c[5].split('|') : [], num: digits(c[1]), pre: (String(c[1]).match(/^[A-Za-z]*/) || [''])[0].toUpperCase() }));
+    const byTotal = new Map(), codes = new Set();
+    for (const s of sets) if (s.code) codes.add(s.code.toUpperCase());
+    for (const c of cards) { if (!byTotal.has(c.set.n)) byTotal.set(c.set.n, []); byTotal.get(c.set.n).push(c); }
+    DB.pkmn = { sets, cards, byTotal, codes, count: cards.length };
+  } else {
+    const sets = d.sets.map(s => ({ code: s[0], en: s[1], de: s[2] || s[1], date: s[3] }));
+    const names = d.names.map(n => ({ en: n[0], de: n[1] || '', ne: norm(n[0]), nd: norm(n[1] || '') }));
+    const prints = d.prints.map(p => ({ set: sets[p[0]], name: names[p[1]], ni: p[1], nr: p[2], num: parseInt(p[2], 10), rar: p[3], fin: p[4] || 'n' }));
+    const byName = new Map(), bySet = new Map(), codes = new Set(sets.map(s => s.code)), tri = new Map();
+    for (const p of prints) {
+      if (!byName.has(p.ni)) byName.set(p.ni, []); byName.get(p.ni).push(p);
+      if (!bySet.has(p.set.code)) bySet.set(p.set.code, []); bySet.get(p.set.code).push(p);
+    }
+    const addTri = (s, i) => { const t = '  ' + s + ' '; for (let k = 0; k < t.length - 2; k++) { const g3 = t.slice(k, k + 3); let a = tri.get(g3); if (!a) tri.set(g3, a = []); if (a[a.length - 1] !== i) a.push(i); } };
+    names.forEach((n, i) => { addTri(n.ne, i); if (n.nd && n.nd !== n.ne) addTri(n.nd, i); });
+    DB.mtg = { sets, names, prints, byName, bySet, codes, tri, count: prints.length };
+  }
+  return DB[g];
+}
+
+/* ---- einheitliche Treffer-Objekte ---- */
+function hitFromP(c) { // Pokémon
+  const nr = /^\d+$/.test(c.id) && c.set.n ? c.id + '/' + String(c.set.n).padStart(c.id.length, '0') : c.id;
+  const vmap = { normal: 'Normal', holo: 'Holo', reverse: 'Reverse Holo', firstEdition: '1. Edition' };
+  return { uid: c.set.id + ':' + c.id, de: c.de, en: c.en, edition: c.set.de || c.set.en, edition_en: c.set.en, setcode: c.set.code || '', serie: c.set.serie || '', nummer: nr, seltenheit: RAR_P[c.rar] ?? c.rar, year: (c.set.date || '').slice(0, 4), date: c.set.date || '', vars: c.var.map(v => vmap[v]).filter(Boolean) };
+}
+function hitFromM(p) { // Magic
+  const FIN = { n: 'Normal', f: 'Foil', e: 'Etched Foil' };
+  return { uid: p.set.code + ':' + p.nr, de: p.name.de, en: p.name.en, edition: p.set.de || p.set.en, edition_en: p.set.en, setcode: p.set.code, serie: '', nummer: p.nr, seltenheit: RAR_M[p.rar] || '', year: (p.set.date || '').slice(0, 4), date: p.set.date || '', vars: ['n', 'f', 'e'].filter(c => p.fin.includes(c)).map(c => FIN[c]) };
+}
+const byDate = (a, b) => (b.date || '').localeCompare(a.date || '');
+
+/* ---- Pokémon: Nummer lesen ---- */
+function pMatch(pre, n, total, code) {
+  const D = DB.pkmn;
+  let list = (D.byTotal.get(total) || []).filter(c => c.num === n && (pre ? c.pre === pre : !c.pre));
+  if (!list.length && !pre) list = (D.byTotal.get(total) || []).filter(c => c.num === n);
+  let hits = list.map(hitFromP).sort(byDate);
+  if (code) { const best = hits.filter(h => h.setcode.toUpperCase() === code); if (best.length) hits = best; }
+  return hits;
+}
+function pParse(text) {
+  const D = DB.pkmn;
+  const T = text.toUpperCase().replace(/[|\\]/g, '/').replace(/O(?=\d)|(?<=\d)O/g, '0');
+  const tokens = T.match(/\b[A-Z0-9]{2,4}\b/g) || [];
+  const code = tokens.find(t => /^[A-Z][A-Z0-9]{1,3}$/.test(t) && D.codes.has(t)) || '';
+  const lang = tokens.map(t => LANGCODE[t]).find(Boolean) || '';
+  let found = [];
+  const re = /([A-Z]{0,3})\s?(\d{1,3})\s?\/\s?(?:[A-Z]{0,3})\s?(\d{2,3})/g; let m;
+  while ((m = re.exec(T))) found.push(...pMatch(['TG', 'GG', 'SV', 'RC', 'H'].includes(m[1]) ? m[1] : '', +m[2], +m[3], code));
+  if (!found.length) for (const run of T.match(/\d{5,7}/g) || []) for (let i = 1; i < run.length - 1; i++) {
+    if (!'17'.includes(run[i])) continue;
+    const a = +run.slice(0, i), b = +run.slice(i + 1);
+    if (b >= 20 && a >= 1 && a <= b + 120 && D.byTotal.has(b)) found.push(...pMatch('', a, b, code));
+  }
+  const seen = new Set(); found = found.filter(h => !seen.has(h.uid) && seen.add(h.uid));
+  return { list: found, sure: found.length === 1 ? found[0] : null, lang };
+}
+
+/* ---- Magic: Name + Set-Kürzel lesen ---- */
+function lev(a, b) {
+  if (a === b) return 0; const m = a.length, n = b.length; if (!m || !n) return m || n;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j), cur = new Array(n + 1);
+  for (let i = 1; i <= m; i++) { cur[0] = i; for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); [prev, cur] = [cur, prev]; }
+  return prev[n];
+}
+function fuzzyName(line) {
+  const D = DB.mtg, q = norm(line); if (q.length < 3) return null;
+  const t = '  ' + q + ' ', cnt = new Map();
+  for (let k = 0; k < t.length - 2; k++) { const a = D.tri.get(t.slice(k, k + 3)); if (a) for (const i of a) cnt.set(i, (cnt.get(i) || 0) + 1); }
+  let best = null;
+  for (const [i] of [...cnt].sort((a, b) => b[1] - a[1]).slice(0, 40)) {
+    const n = D.names[i];
+    for (const [s, lang] of [[n.ne, 'en'], [n.nd, 'de']]) {
+      if (!s) continue;
+      const score = 1 - lev(q, s) / Math.max(q.length, s.length);
+      if (!best || score > best.score) best = { i, score, lang };
+    }
+  }
+  return best && best.score >= 0.72 ? best : null;
+}
+function mParse(title, bottom) {
+  const D = DB.mtg;
+  const T = (bottom + '\n' + title).toUpperCase().replace(/[•·*.]/g, ' ');
+  const tokens = T.match(/\b[A-Z0-9]{2,5}\b/g) || [];
+  const code = tokens.find(t => /[A-Z]/.test(t) && t.length >= 3 && D.codes.has(t)) || '';
+  let lang = tokens.map(t => LANGCODE[t]).find(Boolean) || '';
+  const nums = [...T.matchAll(/\b(\d{1,4})(?:\s*\/\s*\d{1,4})?\b/g)].map(m => parseInt(m[1], 10)).filter(n => n > 0 && n < 2000);
+  let name = null;
+  for (const line of title.split('\n')) { const f = fuzzyName(line.replace(/[0-9{}()]/g, ' ').trim()); if (f && (!name || f.score > name.score)) name = f; }
+  let list = [], sure = null;
+  if (code) {
+    const inSet = D.bySet.get(code) || [], byNum = inSet.filter(p => nums.includes(p.num));
+    if (name) { const both = byNum.filter(p => p.ni === name.i); list = both.length ? both : inSet.filter(p => p.ni === name.i); }
+    if (!list.length && byNum.length && (!name || byNum.length === 1)) list = byNum;
+    if (list.length === 1) sure = list[0];
+  }
+  if (!list.length && name) {
+    list = (D.byName.get(name.i) || []).slice();
+    if (list.length === 1) sure = list[0];
+  }
+  if (name?.lang === 'de' && !lang) lang = 'Deutsch';
+  const hits = list.map(hitFromM).sort(byDate);
+  if (code) hits.sort((a, b) => (b.setcode === code) - (a.setcode === code));
+  return { list: hits, sure: sure ? hitFromM(sure) : null, lang };
+}
+
+/* ================= Sammlung (auf dem Gerät) ================= */
+const COLL = {};
+function coll(g = game) {
+  if (!COLL[g]) { try { COLL[g] = JSON.parse(localStorage.getItem(GAMES[g].store) || '{}'); } catch { COLL[g] = {}; } }
+  return COLL[g];
+}
+function persist(g = game) { try { localStorage.setItem(GAMES[g].store, JSON.stringify(coll(g))); } catch { msg('Speichern auf dem Gerät ging nicht (Speicher voll?).', true); } }
+let lastAdd = null;
+function addCard(h, opts = {}) {
+  const lang = opts.lang || $('optLang').value;
+  const variante = opts.variante || $('optVar').value;
+  const name = (lang === 'Deutsch' && h.de) ? h.de : (h.en || h.de);
+  const c = { name, name_en: h.en, name_de: h.de, edition: h.edition, edition_en: h.edition_en, setcode: h.setcode, serie: h.serie, nummer: h.nummer, seltenheit: h.seltenheit, variante, sprache: lang };
+  const k = keyOf(c), C = coll(), old = C[k]?.anzahl || 0;
+  C[k] = { ...c, anzahl: old + 1, geaendert: Date.now() };
+  persist();
+  lastAdd = { g: game, k, old };
+  $('toastTxt').textContent = '✓ ' + name + ' (' + (h.setcode ? h.setcode + ' ' : '') + h.nummer + ')' + (old ? ' – jetzt ' + (old + 1) + '×' : ' eingetragen');
+  $('toast').hidden = false; $('btnUndo').disabled = false;
+  if ($('optSound').checked) feedback();
+  renderColl();
+}
+$('btnUndo').addEventListener('click', () => {
+  if (!lastAdd) return;
+  const C = coll(lastAdd.g);
+  if (lastAdd.old) C[lastAdd.k].anzahl = lastAdd.old; else delete C[lastAdd.k];
+  persist(lastAdd.g); lastAdd = null;
+  $('toastTxt').textContent = 'Rückgängig gemacht.'; $('btnUndo').disabled = true; renderColl();
+});
+let actx;
+function feedback() {
+  try { navigator.vibrate?.(70); } catch {}
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.frequency.value = 880; g.gain.setValueAtTime(.15, actx.currentTime); g.gain.exponentialRampToValueAtTime(.001, actx.currentTime + .15);
+    o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + .16);
+  } catch {}
+}
+
+/* ================= Anzeige ================= */
+function msg(t, err) { $('msg').textContent = t; $('msg').style.color = err ? 'var(--hot)' : ''; }
+function status(t) { $('status').textContent = t; }
+function hitHTML(h, i) {
+  const lang = $('optLang').value, show = (lang === 'Deutsch' && h.de) ? h.de : (h.en || h.de);
+  const other = show !== h.en && h.en ? ' <small style="display:inline">(' + esc(h.en) + ')</small>' : '';
+  return `<button class="hit" data-h="${i}"><span class="nr">${h.setcode ? esc(h.setcode) + '<br>' : ''}${esc(h.nummer)}</span>
+    <span>${esc(show)}${other}<small>${esc(h.edition)} · ${esc(h.year)}${h.seltenheit ? ' · ' + esc(h.seltenheit) : ''}</small></span><span class="plus" aria-hidden="true">+</span></button>`;
+}
+let hitList = [], foundList = [];
+function showHits(list, note) {
+  hitList = list;
+  $('hits').innerHTML = (note ? `<div class="muted">${esc(note)}</div>` : '') + list.slice(0, 20).map(hitHTML).join('') + (list.length ? '<button id="btnNone">Keine davon – weiter scannen</button>' : '');
+}
+$('hits').addEventListener('click', e => {
+  if (e.target.id === 'btnNone') { showHits([]); choosing = false; return; }
+  const b = e.target.closest('[data-h]'); if (!b) return;
+  addCard(hitList[+b.dataset.h]); showHits([]); choosing = false; addedUid = hitList[+b.dataset.h]?.uid || addedUid;
+});
+$('found').addEventListener('click', e => { const b = e.target.closest('[data-h]'); if (b) addCard(foundList[+b.dataset.h]); });
+
+/* Suche */
+let ft;
+$('find').addEventListener('input', () => { clearTimeout(ft); ft = setTimeout(doFind, 220); });
+function doFind() {
+  const raw = $('find').value.trim(), D = DB[game];
+  if (!D || raw.length < 2) { $('found').innerHTML = ''; foundList = []; return; }
+  let res = [];
+  if (game === 'pkmn') {
+    const m = raw.toLowerCase().match(/^([a-z]{0,3})\s*(\d{1,3})\s*\/\s*(\d{1,3})$/);
+    if (m) res = pMatch(m[1].toUpperCase(), +m[2], +m[3], m[1].toUpperCase());
+    else { const w = raw.toLowerCase().split(/\s+/); res = D.cards.filter(c => { const s = (c.de + ' ' + c.en + ' ' + c.set.de + ' ' + c.set.en + ' ' + c.set.code + ' ' + c.id).toLowerCase(); return w.every(x => s.includes(x)); }).map(hitFromP).sort(byDate); }
+  } else {
+    const U = raw.toUpperCase(), m = U.match(/^([A-Z0-9]{2,5})\s+(\d{1,4}[A-Z]?)$/);
+    if (m && D.codes.has(m[1])) res = (D.bySet.get(m[1]) || []).filter(p => p.num === parseInt(m[2], 10)).map(hitFromM);
+    else if (/^[A-Z0-9]{3,5}$/.test(U) && D.codes.has(U)) res = (D.bySet.get(U) || []).slice().sort((a, b) => a.num - b.num).map(hitFromM);
+    else {
+      const q = norm(raw), ids = [];
+      D.names.forEach((n, i) => { if (n.ne.includes(q) || (n.nd && n.nd.includes(q))) ids.push(i); });
+      if (!ids.length) { const f = fuzzyName(raw); if (f) ids.push(f.i); }
+      ids.sort((a, b) => Math.min(D.names[a].ne.length, D.names[a].nd.length || 99) - Math.min(D.names[b].ne.length, D.names[b].nd.length || 99));
+      for (const i of ids.slice(0, 15)) res.push(...(D.byName.get(i) || []).map(hitFromM).sort(byDate));
+    }
+  }
+  foundList = res.slice(0, 50);
+  $('found').innerHTML = foundList.length ? foundList.map(hitHTML).join('') + (res.length > 50 ? `<div class="muted">${res.length - 50} weitere – genauer suchen.</div>` : '') : '<div class="muted">Nichts gefunden.</div>';
+}
+
+/* Sammlung anzeigen */
+const nrVal = s => { const m = String(s).match(/\d+/); return m ? +m[0] : 1e9; };
+function renderColl() {
+  const C = coll(), all = Object.entries(C).map(([id, d]) => ({ id, ...d }));
+  const groups = new Map();
+  for (const c of all) { const g = c.edition || c.edition_en || 'Unbekannte Edition'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(c); }
+  $('sTotal').textContent = all.reduce((s, c) => s + (+c.anzahl || 0), 0); $('sUnique').textContent = all.length; $('sSets').textContent = groups.size;
+  const q = $('q').value.trim().toLowerCase(), so = $('sort').value;
+  const match = c => !q || [c.name, c.name_en, c.name_de, c.edition, c.nummer, c.setcode].join(' ').toLowerCase().includes(q);
+  const sorter = { nr: (a, b) => nrVal(a.nummer) - nrVal(b.nummer), name: (a, b) => String(a.name).localeCompare(String(b.name), 'de'), qty: (a, b) => b.anzahl - a.anzahl }[so];
+  const html = [...groups].sort((a, b) => a[0].localeCompare(b[0], 'de')).map(([g, cs]) => {
+    const shown = cs.filter(match).sort(sorter); if (!shown.length) return '';
+    return `<div class="set"><h3><span>${esc(g)}</span><small>${cs.length} verschiedene · ${cs.reduce((s, c) => s + (+c.anzahl || 0), 0)} Karten</small></h3>
+      ${shown.map(c => `<div class="card" data-id="${esc(c.id)}"><span class="nr">${esc(c.nummer || '–')}</span>
+        <span><span class="nm">${esc(c.name)}</span><br><span class="muted">${esc([c.variante, c.sprache, c.seltenheit].filter(Boolean).join(' · '))}</span></span>
+        <span class="step"><button data-a="-1" aria-label="eine weniger">−</button><output>${esc(c.anzahl)}</output><button data-a="1" aria-label="eine mehr">+</button><button class="del" data-a="del" aria-label="löschen">✕</button></span></div>`).join('')}</div>`;
+  }).join('');
+  $('list').innerHTML = html || `<p class="muted">${all.length ? 'Nichts gefunden.' : 'Noch keine Karten. Kamera starten und die erste Karte in den Rahmen halten.'}</p>`;
+}
+$('q').addEventListener('input', renderColl);
+$('sort').addEventListener('change', renderColl);
+$('list').addEventListener('click', e => {
+  const b = e.target.closest('button[data-a]'); if (!b) return;
+  const id = b.closest('.card').dataset.id, C = coll(); if (!C[id]) return;
+  if (b.dataset.a === 'del') {
+    if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = 'Löschen?'; setTimeout(() => { b.classList.remove('sure'); b.textContent = '✕'; }, 3000); return; }
+    delete C[id];
+  } else {
+    const n = (+C[id].anzahl || 0) + +b.dataset.a;
+    if (n < 1) { const d = b.parentElement.querySelector('.del'); d.classList.add('sure'); d.textContent = 'Löschen?'; return; }
+    C[id].anzahl = n;
+  }
+  persist(); renderColl();
+});
+
+/* Sichern / Laden / Tabelle */
+$('btnExport').addEventListener('click', () => {
+  const data = { app: 'kartenscanner', version: 1, datum: new Date().toISOString(), pkmn: coll('pkmn'), mtg: coll('mtg') };
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
+  a.download = 'kartensammlung-' + new Date().toLocaleDateString('sv') + '.json';
+  document.body.append(a); a.click(); a.remove();
+  $('ioMsg').textContent = 'Sicherung gespeichert (Ordner „Downloads“).';
+});
+$('fileImport').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const d = JSON.parse(await f.text()); let n = 0;
+    for (const g of ['pkmn', 'mtg']) for (const [k, c] of Object.entries(d[g] || {})) { const C = coll(g); if (!C[k] || (C[k].anzahl || 0) < (c.anzahl || 0)) { C[k] = c; n++; } persist(g); }
+    $('ioMsg').textContent = n + ' Einträge übernommen.'; renderColl();
+  } catch { $('ioMsg').textContent = 'Die Datei konnte nicht gelesen werden.'; }
+  e.target.value = '';
+});
+$('btnCsv').addEventListener('click', async () => {
+  const head = ['Edition', 'Set-Kürzel', 'Nummer', 'Name', 'Name (englisch)', 'Variante', 'Sprache', 'Seltenheit', 'Anzahl'];
+  const rows = Object.values(coll()).sort((a, b) => String(a.edition).localeCompare(String(b.edition), 'de') || nrVal(a.nummer) - nrVal(b.nummer)).map(c => [c.edition, c.setcode, c.nummer, c.name, c.name_en, c.variante, c.sprache, c.seltenheit, c.anzahl]);
+  const tsv = [head, ...rows].map(r => r.map(v => String(v ?? '').replace(/[\t\n]/g, ' ')).join('\t')).join('\n');
+  try { await navigator.clipboard.writeText(tsv); $('ioMsg').textContent = 'Kopiert – in Excel oder Sheets einfügen.'; } catch { $('ioMsg').textContent = 'Kopieren wurde blockiert.'; }
+});
+$('btnTsv').addEventListener('click', () => {
+  const lines = $('tsv').value.trim().split(/\r?\n/).map(l => l.split('\t'));
+  if (lines.length < 2) { $('ioMsg').textContent = 'Keine Tabelle gefunden.'; return; }
+  const H = lines[0].map(h => h.trim().toLowerCase()), col = (...names) => H.findIndex(h => names.includes(h));
+  const ix = { ed: col('edition'), code: col('set-kürzel'), nr: col('nummer'), name: col('name'), en: col('name (englisch)'), v: col('variante', 'ausführung'), l: col('sprache'), r: col('seltenheit'), n: col('anzahl') };
+  if (ix.name < 0 || ix.n < 0) { $('ioMsg').textContent = 'Spalten „Name“ und „Anzahl“ fehlen.'; return; }
+  const C = coll(); let n = 0;
+  for (const r of lines.slice(1)) {
+    const g = i => (i >= 0 ? (r[i] || '').trim() : '');
+    const c = { name: g(ix.name), name_en: g(ix.en) || g(ix.name), edition: g(ix.ed), setcode: g(ix.code), nummer: g(ix.nr), variante: g(ix.v) || 'Normal', sprache: g(ix.l) || 'Deutsch', seltenheit: g(ix.r) };
+    const k = keyOf(c), add = parseInt(g(ix.n), 10) || 1;
+    C[k] = { ...c, ...(C[k] || {}), anzahl: (C[k]?.anzahl || 0) + add, geaendert: Date.now() }; n += add;
+  }
+  persist(); renderColl(); $('tsv').value = ''; $('ioMsg').textContent = n + ' Karten übernommen.';
+});
+
+/* ================= Texterkennung ================= */
+const OCR = {};
+async function getOCR(g) {
+  if (OCR[g]) return OCR[g];
+  const base = new URL('tess/', location.href).href;
+  OCR[g] = Tesseract.createWorker(GAMES[g].ocrLangs, 1, { workerPath: base + 'worker.min.js', corePath: base + 'core/', langPath: base + 'lang', workerBlobURL: false, gzip: true });
+  try { return await OCR[g]; } catch (e) { delete OCR[g]; throw e; }
+}
+function prep(canvas) {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const id = ctx.getImageData(0, 0, canvas.width, canvas.height), d = id.data, hist = new Uint32Array(256);
+  let sum = 0;
+  for (let i = 0; i < d.length; i += 4) { const y = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000 | 0; d[i] = y; hist[y]++; sum += y; }
+  const n = d.length / 4, inv = sum / n < 110;
+  let lo = 0, hi = 255, acc = 0;
+  for (; lo < 255 && (acc += hist[lo]) < n * .02; lo++);
+  acc = 0; for (; hi > 0 && (acc += hist[hi]) < n * .02; hi--);
+  if (hi - lo < 40) { lo = 0; hi = 255; }
+  const k = 255 / Math.max(1, hi - lo);
+  for (let i = 0; i < d.length; i += 4) { let v = Math.max(0, Math.min(255, (d[i] - lo) * k)); if (inv) v = 255 - v; d[i] = d[i + 1] = d[i + 2] = v; }
+  ctx.putImageData(id, 0, 0);
+  return canvas;
+}
+/* Rahmen (Guide) in Videokoordinaten umrechnen */
+function guideInVideo() {
+  const v = $('video'), cam = $('cam').getBoundingClientRect(), gr = $('guide').getBoundingClientRect();
+  const s = Math.max(cam.width / v.videoWidth, cam.height / v.videoHeight);
+  const ox = (cam.width - v.videoWidth * s) / 2, oy = (cam.height - v.videoHeight * s) / 2;
+  return { x: (gr.left - cam.left - ox) / s, y: (gr.top - cam.top - oy) / s, w: gr.width / s, h: gr.height / s };
+}
+function grab(zone) {
+  const v = $('video'), g = guideInVideo();
+  const sx = g.x + zone[0] * g.w, sy = g.y + zone[1] * g.h, sw = zone[2] * g.w, sh = zone[3] * g.h;
+  const c = document.createElement('canvas'), k = Math.max(1, Math.min(4, 1400 / sw));
+  c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+  const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high';
+  x.drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  return prep(c);
+}
+async function recognizeFrame() {
+  const g = game, w = await getOCR(g), texts = { title: '', code: '' };
+  for (const z of GAMES[g].zones) {
+    await w.setParameters(z[4] === 'code'
+      ? { tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/•· ', tessedit_pageseg_mode: '11' }
+      : { tessedit_char_whitelist: '', tessedit_pageseg_mode: '7' });
+    const { data } = await w.recognize(grab(z));
+    texts[z[4]] += '\n' + data.text;
+  }
+  if (g !== game) return null;
+  return g === 'pkmn' ? pParse(texts.code) : mParse(texts.title, texts.code);
+}
+
+/* ================= Kamera + Scan-Schleife ================= */
+let stream = null, scanning = false, paused = false, choosing = false, addedUid = null, torch = false, wake = null;
+let prevKey = '', same = 0, empty = 0;
+$('btnStart').addEventListener('click', startCam);
+async function startCam() {
+  $('camErr').textContent = '';
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, focusMode: 'continuous' }, audio: false });
+  } catch (e) { $('camErr').textContent = 'Kein Kamerazugriff. Bitte im Browser erlauben (Schloss-Symbol in der Adresszeile).'; return; }
+  const v = $('video'); v.srcObject = stream; await v.play();
+  $('startBox').hidden = true; $('over').hidden = false;
+  const track = stream.getVideoTracks()[0], caps = track.getCapabilities?.() || {};
+  $('btnTorch').hidden = !caps.torch;
+  try { wake = await navigator.wakeLock?.request('screen'); } catch {}
+  status('Texterkennung wird geladen …');
+  try { await loadDB(game); await getOCR(game); } catch { status('Texterkennung konnte nicht geladen werden.'); return; }
+  scanning = true; paused = false; loop();
+}
+function stopCam() {
+  scanning = false; stream?.getTracks().forEach(t => t.stop()); stream = null;
+  $('startBox').hidden = false; $('over').hidden = true; status('');
+  try { wake?.release(); } catch {}
+}
+$('btnStop').addEventListener('click', stopCam);
+$('btnPause').addEventListener('click', () => { paused = !paused; $('btnPause').textContent = paused ? 'Weiter' : 'Pause'; status(paused ? 'Pausiert' : ''); });
+$('btnTorch').addEventListener('click', async () => { torch = !torch; try { await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch }] }); } catch {} });
+document.addEventListener('visibilitychange', () => { if (document.hidden && scanning) stopCam(); });
+
+async function loop() {
+  while (scanning) {
+    if (paused || choosing || !$('video').videoWidth) { await sleep(300); continue; }
+    status('Suche Karte … ' + G().hint);
+    let r;
+    try { r = await recognizeFrame(); } catch { await sleep(500); continue; }
+    if (!r || !scanning) continue;
+    if (r.lang) $('optLang').value = r.lang;
+    const key = r.sure ? r.sure.uid : (r.list.length ? 'multi:' + r.list.slice(0, 3).map(h => h.uid).join(',') : '');
+    if (!key) { if (++empty >= 2) { addedUid = null; prevKey = ''; } same = 0; continue; }
+    empty = 0; same = key === prevKey ? same + 1 : 1; prevKey = key;
+    if (same < 2) { status('Erkannt? Kurz ruhig halten …'); continue; }
+    if (r.sure) {
+      if (r.sure.uid === addedUid) { status('Schon eingetragen – nächste Karte.'); continue; }
+      if ($('optAuto').checked) {
+        addCard(r.sure); addedUid = r.sure.uid; flash();
+        status('Eingetragen! Nächste Karte – oder dieselbe kurz rausnehmen, um sie nochmal zu zählen.');
+      } else { choosing = true; showHits([r.sure], 'Erkannt – antippen zum Eintragen.'); }
+    } else {
+      choosing = true;
+      showHits(r.list, game === 'mtg' ? 'Welche Edition? Das Set-Symbol steht rechts in der Kartenmitte.' : 'Mehrere Editionen haben diese Nummer – welche ist es?');
+      status('Bitte unten auswählen.');
+    }
+  }
+}
+if (location.hash === '#debug') window.KSD = { grab, guideInVideo, getOCR, zones: () => G().zones };
+function flash() { $('guide').classList.add('hit'); setTimeout(() => $('guide').classList.remove('hit'), 700); }
+
+/* ================= Spiel wechseln ================= */
+function fillOpts() {
+  $('optLang').innerHTML = G().langs.map(l => `<option>${esc(l)}</option>`).join('');
+  $('optVar').innerHTML = G().vars.map(l => `<option>${esc(l)}</option>`).join('');
+}
+async function setGame(g) {
+  game = g; document.body.dataset.game = g;
+  for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-pressed', b.dataset.game === g);
+  fillOpts(); showHits([]); choosing = false; addedUid = null; prevKey = ''; $('found').innerHTML = ''; $('find').value = '';
+  $('find').disabled = true; $('dbInfo').textContent = 'Datenbank wird geladen …';
+  renderColl();
+  try {
+    const D = await loadDB(g); if (g !== game) return;
+    $('find').disabled = false;
+    $('dbInfo').textContent = 'Datenbank: ' + D.count.toLocaleString('de-DE') + (g === 'mtg' ? ' Drucke' : ' Karten') + ' aus ' + D.sets.length + ' Editionen.';
+    if (scanning) { status('Texterkennung wird geladen …'); await getOCR(g); }
+  } catch { $('dbInfo').textContent = 'Datenbank konnte nicht geladen werden.'; }
+  try { localStorage.setItem('kb_game', g); } catch {}
+}
+for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('click', () => setGame(b.dataset.game));
+let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
+setGame(GAMES[startGame] ? startGame : 'pkmn');
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+}

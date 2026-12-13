@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Kartenscanner</title>
+<meta name="description" content="Sammelkarten (Pokémon und Magic) per Live-Kamera erkennen und die eigene Sammlung verwalten. Läuft offline im Browser.">
+<meta name="theme-color" content="#2b2118">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fbf8f3,#16130f);--ink:light-dark(#1c1712,#f3eee6);--soft:light-dark(#6a6157,#b0a698);--line:light-dark(#e7dfd3,#332c24);--field:light-dark(#f2ece2,#221d17);--main:#4b3bff;--band:#2b2118;--gold:#d9a441;--ok:#1f8a4c;--hot:#d6402f}
+body[data-game=mtg]{--main:#b3361f}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip;padding-bottom:env(safe-area-inset-bottom)}
+h1,h2,h3{line-height:1.1;margin:0}
+button,input,select{font:inherit;font-size:16px}
+button{cursor:pointer;border:0;border-radius:12px;min-height:44px;padding:0 16px;background:var(--field);color:var(--ink);font-weight:600}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+input,select{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);padding:0 10px;width:100%}
+.wrap{max-width:900px;margin:0 auto;padding:0 16px}
+.muted{color:var(--soft);font-size:14px}
+.go{background:var(--main);color:#fff}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+header{background:var(--band);color:#f3eee6;padding:calc(12px + env(safe-area-inset-top)) 0 12px;position:sticky;top:0;z-index:5}
+header .wrap{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+header h1{font-size:22px;font-weight:800}
+.tabs{display:flex;gap:6px;background:rgba(255,255,255,.08);border-radius:14px;padding:4px}
+.tabs button{background:none;color:#f3eee6;min-height:40px}
+.tabs button[aria-pressed=true]{background:var(--main);color:#fff}
+
+.cam{position:relative;background:#000;border-radius:0 0 18px 18px;overflow:hidden;aspect-ratio:3/4;max-height:72vh;margin:0 auto;width:100%;max-width:560px}
+.cam video{width:100%;height:100%;object-fit:cover;display:block}
+.guide{position:absolute;left:50%;top:50%;height:86%;aspect-ratio:63/88;transform:translate(-50%,-50%);border:3px solid rgba(255,255,255,.85);border-radius:4%;box-shadow:0 0 0 2000px rgba(0,0,0,.35)}
+.guide.hit{border-color:#3ddc84}
+.zone{position:absolute;border:2px dashed var(--gold);border-radius:4px}
+.cam .over{position:absolute;inset:auto 0 0 0;padding:12px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.cam .over button{background:rgba(0,0,0,.6);color:#fff;backdrop-filter:blur(4px)}
+.cam .over .go{background:var(--main)}
+.cam .start{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:#fff;padding:24px}
+.cam .start button{min-height:56px;font-size:18px;padding:0 28px}
+.status{position:absolute;top:10px;left:10px;right:10px;color:#fff;font-size:14px;text-align:center;text-shadow:0 1px 3px #000}
+
+.toast{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;padding:12px 14px;border-radius:14px;background:var(--ok);color:#fff;font-weight:600}
+.toast button{background:rgba(255,255,255,.2);color:inherit}
+.hits{display:grid;gap:8px;margin-top:12px}
+.hit{display:grid;grid-template-columns:4.6em minmax(0,1fr) auto;gap:10px;align-items:center;text-align:start;background:var(--field);padding:10px 12px;min-height:56px}
+.hit .nr{font-weight:800;color:var(--main);font-variant-numeric:tabular-nums;font-size:14px}
+.hit small{display:block;color:var(--soft);font-weight:400;font-size:13px}
+.hit .plus{font-size:22px;color:var(--main)}
+.opts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}
+.opts label{font-size:13px;color:var(--soft);display:grid;gap:4px}
+.check{display:flex;gap:10px;align-items:center;margin-top:12px}
+.check input{width:24px;min-height:24px;flex:none;accent-color:var(--main)}
+
+section{margin-top:22px}
+section h2{font-size:24px;font-weight:800;margin-bottom:8px}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.stat{background:var(--field);border-radius:14px;padding:12px;border-top:3px solid var(--main)}
+.stat b{display:block;font-size:28px;font-weight:800;line-height:1}
+.stat span{font-size:13px;color:var(--soft)}
+.tools{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:10px;margin-top:12px}
+.set{margin-top:20px}
+.set h3{font-size:18px;font-weight:800;display:flex;justify-content:space-between;gap:10px;border-bottom:3px solid var(--main);padding-bottom:6px}
+.set h3 small{font-weight:400;color:var(--soft);font-size:14px;white-space:nowrap}
+.card{display:grid;grid-template-columns:4.5em minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.card .nr{font-weight:800;color:var(--main);font-variant-numeric:tabular-nums}
+.card .nm{font-weight:600}
+.step{display:inline-flex;align-items:center;gap:6px}
+.step button{width:44px;padding:0}
+.step output{min-width:2ch;text-align:center;font-weight:800;font-size:18px}
+.del{background:none;color:var(--soft);padding:0 10px}
+.del.sure{background:var(--hot);color:#fff}
+textarea{width:100%;min-height:90px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);padding:10px;font:14px/1.4 ui-monospace,monospace}
+details{margin-top:12px;background:var(--field);border-radius:14px;padding:12px 14px}
+summary{cursor:pointer;font-weight:700}
+footer{margin:30px 0 40px}
+</style>
+</head>
+<body data-game="pkmn">
+<header>
+  <div class="wrap">
+    <h1>Kartenscanner</h1>
+    <div class="tabs" role="group" aria-label="Spiel">
+      <button data-game="pkmn" aria-pressed="true">Pokémon</button>
+      <button data-game="mtg" aria-pressed="false">Magic</button>
+    </div>
+  </div>
+</header>
+
+<div class="cam" id="cam">
+  <video id="video" playsinline muted></video>
+  <div class="guide" id="guide"></div>
+  <div class="status" id="status"></div>
+  <div class="start" id="startBox">
+    <div>
+      <p>Karte in den Rahmen halten – die App liest Nummer und Name und trägt sie selbst ein.</p>
+      <button class="go" id="btnStart">Kamera starten</button>
+      <p class="muted" style="color:#ddd" id="camErr"></p>
+    </div>
+  </div>
+  <div class="over" id="over" hidden>
+    <button id="btnPause">Pause</button>
+    <button id="btnTorch" hidden>Licht</button>
+    <button id="btnStop">Kamera aus</button>
+  </div>
+</div>
+
+<main class="wrap">
+  <div id="toast" class="toast" hidden><span id="toastTxt"></span><button id="btnUndo">Rückgängig</button></div>
+  <div id="msg" class="muted" role="status" style="margin-top:10px"></div>
+  <div class="hits" id="hits"></div>
+
+  <div class="opts">
+    <label>Sprache der Karten<select id="optLang"></select></label>
+    <label>Ausführung<select id="optVar"></select></label>
+  </div>
+  <label class="check"><input type="checkbox" id="optAuto" checked> Eindeutige Karten automatisch eintragen</label>
+  <label class="check"><input type="checkbox" id="optSound" checked> Ton und Vibration beim Eintragen</label>
+
+  <section>
+    <h2>Suchen</h2>
+    <input id="find" type="search" placeholder="Name, Edition oder Nummer" aria-label="Karte suchen" disabled>
+    <div class="hits" id="found"></div>
+    <div class="muted" id="dbInfo" style="margin-top:6px">Datenbank wird geladen …</div>
+  </section>
+
+  <section>
+    <h2>Meine Sammlung</h2>
+    <div class="stats">
+      <div class="stat"><b id="sTotal">0</b><span>Karten</span></div>
+      <div class="stat"><b id="sUnique">0</b><span>verschiedene</span></div>
+      <div class="stat"><b id="sSets">0</b><span>Editionen</span></div>
+    </div>
+    <div class="tools">
+      <input id="q" type="search" placeholder="Sammlung durchsuchen" aria-label="Sammlung durchsuchen">
+      <select id="sort" aria-label="Sortierung"><option value="nr">nach Nummer</option><option value="name">nach Name</option><option value="qty">nach Anzahl</option></select>
+    </div>
+    <div id="list"></div>
+
+    <details>
+      <summary>Sichern, übertragen, importieren</summary>
+      <p class="muted">Die Sammlung liegt nur auf diesem Gerät. Sichere sie ab und zu als Datei.</p>
+      <div class="row">
+        <button id="btnExport">Sicherung speichern</button>
+        <label class="go" style="display:inline-flex;align-items:center;border-radius:12px;min-height:44px;padding:0 16px;cursor:pointer;font-weight:600">Sicherung laden<input type="file" id="fileImport" accept=".json,application/json" hidden></label>
+        <button id="btnCsv">Als Tabelle kopieren</button>
+      </div>
+      <p class="muted" style="margin-top:14px">Aus der Claude-Kartenbox oder Magic-Box übernehmen: dort „Als Tabelle kopieren“, hier einfügen.</p>
+      <textarea id="tsv" placeholder="Tabelle hier einfügen"></textarea>
+      <div class="row"><button id="btnTsv">Tabelle übernehmen</button><span class="muted" id="ioMsg"></span></div>
+    </details>
+  </section>
+
+  <footer class="muted">Kartendaten: TCGdex (Pokémon), MTGJSON (Magic). Inoffizielle Sammler-App, nicht verbunden mit Nintendo, The Pokémon Company oder Wizards of the Coast. Funktioniert nach dem ersten Laden auch offline.</footer>
+</main>
+
+<script src="tess/tesseract.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
