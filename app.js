@@ -479,12 +479,15 @@ function grab(zone) {
   return prep(c);
 }
 const ZLABEL = { title: 'Name', code: 'Nummer / Set' };
+const hint = () => fastOn() ? 'Set-Kürzel und Nummer unten links müssen im Rahmen gut lesbar sein.' : G().hint;
+const fastOn = () => game === 'mtg' && $('optFast').checked;
+const activeZones = (g = game) => GAMES[g].zones.filter(z => !(g === 'mtg' && $('optFast').checked && z[4] === 'title'));
 function drawZones() {
-  $('zones').innerHTML = G().zones.map((z, i) => `<div class="zone" id="z${i}" style="left:${z[0] * 100}%;top:${z[1] * 100}%;width:${z[2] * 100}%;height:${z[3] * 100}%"><span>${ZLABEL[z[4]]}</span></div>`).join('');
+  $('zones').innerHTML = activeZones().map((z, i) => `<div class="zone" id="z${i}" style="left:${z[0] * 100}%;top:${z[1] * 100}%;width:${z[2] * 100}%;height:${z[3] * 100}%"><span>${ZLABEL[z[4]]}</span></div>`).join('');
 }
 async function recognizeFrame() {
   const g = game, w = await getOCR(g), texts = { title: '', code: '' }, shots = [];
-  for (const z of GAMES[g].zones) {
+  for (const z of activeZones(g)) {
     await w.setParameters(z[4] === 'code'
       ? { tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/•· ', tessedit_pageseg_mode: '11' }
       : { tessedit_char_whitelist: '', tessedit_pageseg_mode: '7' });
@@ -512,7 +515,7 @@ function showLive(r) {
   const res = $('liveResult');
   if (r.sure) { res.textContent = '→ Erkannt: ' + ((r.sure.de && $('optLang').value === 'Deutsch') ? r.sure.de : r.sure.en) + ' · ' + r.sure.edition + ' · ' + r.sure.nummer; res.className = 'liveRes good'; }
   else if (r.list.length) { res.textContent = '→ ' + r.list.length + ' mögliche Karten – noch nicht eindeutig'; res.className = 'liveRes'; }
-  else { res.textContent = '→ Noch keine Karte erkannt. ' + G().hint; res.className = 'liveRes bad'; }
+  else { res.textContent = '→ Noch keine Karte erkannt. ' + hint(); res.className = 'liveRes bad'; }
   $('liveAge').textContent = new Date().toLocaleTimeString('de-DE');
 }
 
@@ -543,13 +546,15 @@ function stopCam() {
 $('btnStop').addEventListener('click', stopCam);
 $('btnPause').addEventListener('click', () => { paused = !paused; $('btnPause').textContent = paused ? 'Weiter' : 'Pause'; status(paused ? 'Pausiert' : ''); });
 $('btnTorch').addEventListener('click', async () => { torch = !torch; try { await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch }] }); } catch {} });
+try { $('optFast').checked = localStorage.getItem('kb_fast') === '1'; } catch {}
+$('optFast').addEventListener('change', () => { drawZones(); prevKey = ''; same = 0; try { localStorage.setItem('kb_fast', $('optFast').checked ? '1' : '0'); } catch {} });
 $('optLive').addEventListener('change', () => { if (!$('optLive').checked) $('live').hidden = true; });
 document.addEventListener('visibilitychange', () => { if (document.hidden && scanning) stopCam(); });
 
 async function loop() {
   while (scanning) {
     if (paused || choosing || !$('video').videoWidth) { await sleep(300); continue; }
-    status('Suche Karte … ' + G().hint);
+    status('Suche Karte … ' + hint());
     let r;
     try { r = await recognizeFrame(); } catch { await sleep(500); continue; }
     if (!r || !scanning) continue;
@@ -583,6 +588,7 @@ function fillOpts() {
 async function setGame(g) {
   game = g; document.body.dataset.game = g;
   for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-pressed', b.dataset.game === g);
+  $('fastRow').hidden = g !== 'mtg';
   fillOpts(); let dk = ''; try { dk = localStorage.getItem('kb_deck_' + g) || ''; } catch {} fillDeckPick(dk); renderDecks(); drawZones(); showHits([]); choosing = false; addedUid = null; prevKey = ''; $('found').innerHTML = ''; $('find').value = '';
   $('find').disabled = true; $('dbInfo').textContent = 'Datenbank wird geladen …';
   renderColl();
