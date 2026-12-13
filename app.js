@@ -233,6 +233,11 @@ function uidOf(g, c) {
   const hit = D.cards.find(x => (x.set.de || x.set.en) === c.edition && hitFromP(x).nummer === c.nummer);
   return hit ? hit.set.id + ':' + hit.id : '';
 }
+/* schlichter Such-Link ohne Werbe- und Weiterleitungsanhängsel */
+function cmLink(g, c) {
+  const name = String(c.name_en || c.name || '').replace(/\s+/g, ' ').trim();
+  return 'https://www.cardmarket.com/de/' + (g === 'mtg' ? 'Magic' : 'Pokemon') + '/Products/Search?searchString=' + encodeURIComponent(name);
+}
 async function getJSON(url) { const r = await fetch(url, { headers: { Accept: 'application/json' } }); if (!r.ok) throw new Error(r.status); return r.json(); }
 async function fetchPrice(g, c) {
   try {
@@ -244,13 +249,12 @@ async function fetchPrice(g, c) {
       const cm = j?.pricing?.cardmarket || {}, holo = /Holo/.test(c.variante || '');
       const pick = (...ks) => { for (const key of ks) if (typeof cm[key] === 'number' && cm[key] > 0) return cm[key]; return null; };
       const preis = holo ? pick('trend-holo', 'avg30-holo', 'avg-holo', 'trend', 'avg30') : pick('trend', 'avg30', 'avg', 'trend-holo', 'avg30-holo');
-      return { uid, preis, preis_datum: Date.now(), preis_link: 'https://www.cardmarket.com/de/Pokemon/Products/Search?searchString=' + encodeURIComponent(c.name_en || c.name) };
+      return { uid, preis, preis_datum: Date.now(), preis_link: cmLink('pkmn', c) };
     }
     const j = await getJSON('https://api.scryfall.com/cards/' + encodeURIComponent(a.toLowerCase()) + '/' + encodeURIComponent(b));
     const pr = j.prices || {}, num = v => (v == null ? null : parseFloat(v));
     const preis = c.variante === 'Etched Foil' ? num(pr.eur_etched ?? pr.eur_foil) : c.variante === 'Foil' ? num(pr.eur_foil ?? pr.eur) : num(pr.eur ?? pr.eur_foil);
-    const link = j.purchase_uris?.cardmarket;
-    return { uid, preis, preis_datum: Date.now(), preis_link: link && /^https:\/\//.test(link) ? link : '' };
+    return { uid, preis, preis_datum: Date.now(), preis_link: cmLink('mtg', c) };
   } catch { return null; }
 }
 let priceRun = false;
@@ -324,7 +328,8 @@ function doFind() {
 /* Sammlung anzeigen */
 function priceHTML(c) {
   if (c.preis == null) return '';
-  const link = c.preis_link && /^https:\/\//.test(c.preis_link) ? ` · <a href="${esc(c.preis_link)}" target="_blank" rel="noopener">Cardmarket ↗</a>` : '';
+  const url = cmLink(game, c);
+  const link = ` · <a href="${esc(url)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Cardmarket ↗</a> · <button class="linkcopy" data-url="${esc(url)}">Link kopieren</button>`;
   return `<br><span class="price">${eur(c.preis)}${c.anzahl > 1 ? ' · zus. ' + eur(c.preis * c.anzahl) : ''}${link}</span>`;
 }
 const nrVal = s => { const m = String(s).match(/\d+/); return m ? +m[0] : 1e9; };
@@ -349,6 +354,11 @@ function renderColl() {
   if (!$('viewSet').hidden) renderSetView();
   $('list').innerHTML = html || `<p class="muted">${all.length ? 'Nichts gefunden.' : 'Noch keine Karten. Kamera starten und die erste Karte in den Rahmen halten.'}</p>`;
 }
+$('list').addEventListener('click', async e => {
+  const b = e.target.closest('.linkcopy'); if (!b) return;
+  try { await navigator.clipboard.writeText(b.dataset.url); b.textContent = 'kopiert ✓'; } catch { b.textContent = 'ging nicht'; }
+  setTimeout(() => b.textContent = 'Link kopieren', 1500);
+});
 $('q').addEventListener('input', renderColl);
 $('sort').addEventListener('change', renderColl);
 $('list').addEventListener('click', e => {
@@ -808,7 +818,7 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '8 (13.12.2026)';
+const VERSION = '9 (13.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 if ('serviceWorker' in navigator) {
   const had = !!navigator.serviceWorker.controller;
