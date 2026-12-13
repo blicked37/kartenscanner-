@@ -50,6 +50,10 @@ header h1{font-size:22px;font-weight:800}
 .lz small{color:var(--soft);font-size:12px}
 .liveRes{margin-top:8px;font-weight:600}
 .liveRes.good{color:var(--ok)}.liveRes.bad{color:var(--hot)}
+.zoombar{display:flex;align-items:center;gap:8px;max-width:560px;margin:8px auto 0;padding:4px 16px;color:var(--ink)}
+.zoombar input{flex:1;min-height:36px;padding:0;border:0;background:none;accent-color:var(--gold)}
+.zoombar b{min-width:3em;text-align:end;font-size:14px}
+.cam video{transform-origin:50% 50%}
 .cam .over{position:absolute;inset:auto 0 0 0;padding:8px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
 .cam .over button{background:rgba(0,0,0,.6);color:#fff;backdrop-filter:blur(4px)}
 .cam .over .go{background:var(--main)}
@@ -191,6 +195,7 @@ body.deckon .deckbar{outline:2px solid var(--main)}
     <button id="btnStop">Kamera aus</button>
   </div>
 </div>
+<div class="zoombar" id="zoomBar" hidden><span aria-hidden="true">−</span><input type="range" id="zoomR" min="1" max="4" step="0.1" value="1" aria-label="Zoom"><span aria-hidden="true">+</span><b id="zoomV">1×</b></div>
 <div class="wrap">
   <div class="deckbar">
     <label class="deckpick">Gescannte Karten eintragen in<select id="optDeck"></select></label>
@@ -289,7 +294,8 @@ body.deckon .deckbar{outline:2px solid var(--main)}
     <h2>Deckbuilder</h2>
     <p class="muted" id="bNote">Karten nach Stichworten, Typ, Manawert und Farben suchen und in ein Deck legen. Gilt für Magic.</p>
     <div id="bForm">
-      <input id="bText" type="search" placeholder="Stichwort: Name oder Regeltext, z. B. Flugfähigkeit, ziehe eine Karte" aria-label="Stichwort">
+      <input id="bName" type="search" placeholder="Kartenname (deutsch oder englisch), z. B. Llanowarelfen" aria-label="Kartenname">
+      <input id="bText" type="search" placeholder="Regeltext-Stichwort, z. B. Flugfähigkeit, ziehe eine Karte" aria-label="Stichwort im Regeltext" style="margin-top:8px">
       <details class="filters" open><summary>Filter: Typ, Farben, Manawert, Format</summary>
       <div class="opts">
         <label>Kartentyp<select id="bType">
@@ -337,6 +343,6 @@ body.deckon .deckbar{outline:2px solid var(--main)}
 </nav>
 
 <script src="tess/tesseract.min.js"></script>
-<script src="app.js?v=13"></script>
+<script src="app.js?v=14"></script>
 </body>
 </html>

@@ -530,7 +530,7 @@ async function loadOracle() {
     const j = await (await fetch('data/magic_oracle.json')).json();
     const N = DB.mtg.names;
     ORA = { fmt: j.fmt, list: j.o.map((o, i) => ({ i, en: N[i].en, de: N[i].de, cost: o[0], cmc: o[1], col: o[2], id: o[3], tEn: o[4], tDe: o[5], xEn: o[6], xDe: o[7], pt: o[8], leg: o[9], img: o[10] || '', imgDe: o[11] || '',
-      hay: (N[i].en + ' ' + N[i].de + ' ' + o[4] + ' ' + o[5] + ' ' + o[6] + ' ' + o[7]).toLowerCase() })).filter(c => c.tEn) };
+      nameHay: norm(N[i].en) + ' ' + norm(N[i].de), hay: (o[6] + ' ' + o[7]).toLowerCase() })).filter(c => c.tEn) };
     $('bFmt').innerHTML = '<option value="">alle</option>' + ORA.fmt.map((f, b) => `<option value="${b}">${FMT_DE[f] || f}</option>`).join('');
     return ORA;
   })();
@@ -562,10 +562,10 @@ const selC = () => [...document.querySelectorAll('#bColors [aria-pressed=true]')
 const selM = () => [...document.querySelectorAll('#bCmc [aria-pressed=true]')].map(b => +b.dataset.v);
 for (const b of document.querySelectorAll('#bColors button, #bCmc button')) b.addEventListener('click', () => { b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'); bOpen = 20; runBuild(); });
 let bt;
-for (const id of ['bText', 'bSub']) $(id).addEventListener('input', () => { clearTimeout(bt); bt = setTimeout(() => { bOpen = 20; runBuild(); }, 250); });
+for (const id of ['bName', 'bText', 'bSub']) $(id).addEventListener('input', () => { clearTimeout(bt); bt = setTimeout(() => { bOpen = 20; runBuild(); }, 250); });
 for (const id of ['bType', 'bCMode', 'bFmt', 'bSort', 'bOwned']) $(id).addEventListener('change', () => { bOpen = 20; runBuild(); });
 $('bReset').addEventListener('click', () => {
-  $('bText').value = ''; $('bSub').value = ''; $('bType').value = ''; $('bFmt').value = ''; $('bOwned').checked = false; $('bCMode').value = 'any';
+  $('bName').value = ''; $('bText').value = ''; $('bSub').value = ''; $('bType').value = ''; $('bFmt').value = ''; $('bOwned').checked = false; $('bCMode').value = 'any';
   for (const b of document.querySelectorAll('#bColors button, #bCmc button')) b.setAttribute('aria-pressed', 'false');
   bOpen = 20; runBuild();
 });
@@ -573,11 +573,13 @@ let bRes = [];
 function runBuild() {
   if (!ORA || game !== 'mtg') return;
   const words = $('bText').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const nameQ = $('bName').value.trim().split(/\s+/).map(norm).filter(Boolean);
   const sub = $('bSub').value.trim().toLowerCase(), type = $('bType').value, cols = selC(), mode = $('bCMode').value, cm = selM();
   const fmt = $('bFmt').value, owned = $('bOwned').checked;
   const own = owned ? new Set(Object.values(coll('mtg')).map(c => c.name_en)) : null;
   const typeParts = type ? type.split(' ') : [];
   bRes = ORA.list.filter(c => {
+    if (nameQ.length && !nameQ.every(w => c.nameHay.includes(w))) return false;
     if (words.length && !words.every(w => c.hay.includes(w))) return false;
     if (typeParts.length && !typeParts.every(t => c.tEn.includes(t))) return false;
     if (sub && !(c.tEn.toLowerCase().includes(sub) || c.tDe.toLowerCase().includes(sub))) return false;
@@ -594,7 +596,10 @@ function runBuild() {
     }
     return true;
   });
-  bRes.sort($('bSort').value === 'name' ? (a, b) => (a.de || a.en).localeCompare(b.de || b.en, 'de') : (a, b) => a.cmc - b.cmc || (a.de || a.en).localeCompare(b.de || b.en, 'de'));
+  const base = $('bSort').value === 'name' ? (a, b) => (a.de || a.en).localeCompare(b.de || b.en, 'de') : (a, b) => a.cmc - b.cmc || (a.de || a.en).localeCompare(b.de || b.en, 'de');
+  const q = nameQ.join('');
+  const rank = c => { if (!q) return 0; const de = norm(c.de), en = norm(c.en); return de === q || en === q ? 0 : de.startsWith(q) || en.startsWith(q) ? 1 : 2; };
+  bRes.sort((a, b) => rank(a) - rank(b) || base(a, b));
   $('bCount').textContent = bRes.length.toLocaleString('de-DE') + ' Karten gefunden';
   const C = Object.values(coll('mtg')), d = decks().find(x => x.id === $('bDeck').value);
   $('bList').innerHTML = bRes.slice(0, bOpen).map((c, i) => {
@@ -736,6 +741,16 @@ function prep(canvas, mayInvert = true, mode = 'stretch') {
   if (hi - lo < 25) { lo = 0; hi = 255; }
   const k = 255 / Math.max(1, hi - lo);
   for (let p = 0; p < n; p++) Y[p] = (Y[p] - lo) * k;
+  if (mode === 'stretch') {
+    /* leicht schärfen (hilft bei weiter entfernten oder leicht unscharfen Karten) */
+    const S = new Uint8ClampedArray(n);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const p = y * W + x;
+      if (x === 0 || y === 0 || x === W - 1 || y === H - 1) { S[p] = Y[p]; continue; }
+      S[p] = Y[p] * 5 - Y[p - 1] - Y[p + 1] - Y[p - W] - Y[p + W];
+    }
+    Y.set(S);
+  }
   if (mode === 'adaptive') {
     /* Rauschen glätten (3x3) */
     const B = new Uint8ClampedArray(n);
@@ -763,10 +778,30 @@ function prep(canvas, mayInvert = true, mode = 'stretch') {
   ctx.putImageData(id, 0, 0);
   return canvas;
 }
+/* Zoom: nutzt den echten Kamera-Zoom, wenn das Handy ihn anbietet, sonst digital (Bildausschnitt) */
+let digiZoom = 1, hwZoom = null;
+function setupZoom(track, caps) {
+  hwZoom = caps.zoom && caps.zoom.max > caps.zoom.min ? { track, min: caps.zoom.min, max: Math.min(caps.zoom.max, 10), step: caps.zoom.step || 0.1 } : null;
+  const r = $('zoomR');
+  r.min = hwZoom ? hwZoom.min : 1; r.max = hwZoom ? hwZoom.max : 3; r.step = hwZoom ? hwZoom.step : 0.1;
+  let saved = 1; try { saved = parseFloat(localStorage.getItem('kb_zoom')) || 1; } catch {}
+  r.value = Math.min(Math.max(saved, +r.min), +r.max);
+  $('zoomBar').hidden = false; applyZoom();
+}
+async function applyZoom() {
+  const z = +$('zoomR').value;
+  $('zoomV').textContent = z.toFixed(1).replace('.', ',') + '×';
+  if (hwZoom) { digiZoom = 1; $('video').style.transform = ''; try { await hwZoom.track.applyConstraints({ advanced: [{ zoom: z }] }); } catch {} }
+  else { digiZoom = z; $('video').style.transform = z > 1 ? `scale(${z})` : ''; }
+  prevKey = ''; same = 0;
+  try { localStorage.setItem('kb_zoom', String(z)); } catch {}
+}
+$('zoomR').addEventListener('input', applyZoom);
+
 /* Rahmen (Guide) in Videokoordinaten umrechnen */
 function guideInVideo() {
   const v = $('video'), cam = $('cam').getBoundingClientRect(), gr = $('guide').getBoundingClientRect();
-  const s = Math.max(cam.width / v.videoWidth, cam.height / v.videoHeight);
+  const s = Math.max(cam.width / v.videoWidth, cam.height / v.videoHeight) * digiZoom;
   const ox = (cam.width - v.videoWidth * s) / 2, oy = (cam.height - v.videoHeight * s) / 2;
   return { x: (gr.left - cam.left - ox) / s, y: (gr.top - cam.top - oy) / s, w: gr.width / s, h: gr.height / s };
 }
@@ -804,8 +839,8 @@ async function recognizeFrame() {
   const g = game, w = await getOCR(g), texts = { title: '', code: '' }, shots = [];
   for (const z of activeZones(g)) {
     await w.setParameters(z[4] === 'code'
-      ? { tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/•· ', tessedit_pageseg_mode: '11' }
-      : { tessedit_char_whitelist: TEXT_CHARS, tessedit_pageseg_mode: z[3] > .15 ? '6' : '7' });
+      ? { tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/•· ', tessedit_pageseg_mode: cycle % 2 ? '6' : '11', user_defined_dpi: '300' }
+      : { tessedit_char_whitelist: TEXT_CHARS, tessedit_pageseg_mode: z[3] > .15 ? '6' : '7', user_defined_dpi: '300' });
     const cv = await grab(z);
     const { data } = await w.recognize(cv);
     texts[z[4]] += '\n' + data.text;
@@ -843,12 +878,13 @@ $('btnStart').addEventListener('click', startCam);
 async function startCam() {
   $('camErr').textContent = '';
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, focusMode: 'continuous' }, audio: false });
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } }, audio: false });
   } catch (e) { $('camErr').textContent = 'Kein Kamerazugriff. Bitte im Browser erlauben (Schloss-Symbol in der Adresszeile).'; return; }
   const v = $('video'); v.srcObject = stream; await v.play();
   $('startBox').hidden = true; $('over').hidden = false;
   const track = stream.getVideoTracks()[0], caps = track.getCapabilities?.() || {};
   $('btnTorch').hidden = !caps.torch; torchOK = !!caps.torch; torch = false;
+  setupZoom(track, caps);
   try { await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }, { exposureMode: 'continuous' }, { whiteBalanceMode: 'continuous' }] }); } catch {}
   try { wake = await navigator.wakeLock?.request('screen'); } catch {}
   status('Texterkennung wird geladen …');
@@ -856,6 +892,7 @@ async function startCam() {
   scanning = true; paused = false; loop();
 }
 function stopCam() {
+  $('zoomBar').hidden = true; $('video').style.transform = ''; digiZoom = 1;
   $('live').hidden = true;
   scanning = false; stream?.getTracks().forEach(t => t.stop()); stream = null;
   $('startBox').hidden = false; $('over').hidden = true; status('');
@@ -986,7 +1023,7 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '13 (13.12.2026)';
+const VERSION = '14 (13.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 if ('serviceWorker' in navigator) {
   const had = !!navigator.serviceWorker.controller;
