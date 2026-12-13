@@ -102,6 +102,12 @@ footer{margin:30px 0 20px}
 .cmc button{min-width:44px;padding:0 10px}
 .cmc button[aria-pressed=true]{background:var(--main);color:#fff}
 .bcard{padding:12px 0;border-bottom:1px solid var(--line);display:grid;gap:4px}
+.bcard.withimg{grid-template-columns:96px minmax(0,1fr);gap:12px;align-items:start}
+.binfo{display:grid;gap:4px}
+.cimg{width:96px;aspect-ratio:488/680;object-fit:cover;border-radius:5px;background:var(--field);cursor:zoom-in}
+.zoom{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.85);display:grid;place-items:center;align-content:center;gap:10px;padding:16px;cursor:zoom-out}
+.zoom img{max-width:min(92vw,488px);max-height:80vh;border-radius:16px}
+.zoom span{color:#ddd;font-size:14px}
 .bcard .top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
 .bcard .nm{font-weight:700}
 .bcard .tl{font-size:13px;color:var(--soft)}
@@ -248,7 +254,7 @@ body.deckon .deckbar{outline:2px solid var(--main)}
   </section>
 
 
-  <footer class="muted">Kartendaten: TCGdex (Pokémon), MTGJSON (Magic). Inoffizielle Sammler-App, nicht verbunden mit Nintendo, The Pokémon Company oder Wizards of the Coast. Funktioniert nach dem ersten Laden auch offline. <span id="ver"></span></footer>
+  <footer class="muted">Kartendaten: TCGdex (Pokémon), MTGJSON (Magic), Bilder und Magic-Preise: Scryfall. Inoffizielle Sammler-App, nicht verbunden mit Nintendo, The Pokémon Company oder Wizards of the Coast. Funktioniert nach dem ersten Laden auch offline. <span id="ver"></span></footer>
 </div>
 </div>
 
@@ -295,6 +301,7 @@ body.deckon .deckbar{outline:2px solid var(--main)}
       </div>
       <label class="check"><input type="checkbox" id="bOwned"> Nur Karten aus meiner Sammlung</label>
       </details>
+      <label class="check"><input type="checkbox" id="bImg" checked> Kartenbilder zeigen (braucht Internet)</label>
       <label class="deckpick">Hinzufügen zu<select id="bDeck"></select></label>
       <div class="row"><button id="bReset">Filter zurücksetzen</button><span class="muted" id="bCount"></span></div>
     </div>
@@ -302,6 +309,8 @@ body.deckon .deckbar{outline:2px solid var(--main)}
   </section>
 </div>
 </div>
+
+<div class="zoom" id="zoom" hidden role="dialog" aria-label="Kartenbild groß"><img id="zoomImg" alt=""><span>Tippen zum Schließen</span></div>
 
 <nav class="bottom" aria-label="Bereiche">
   <button data-pg="scan" aria-pressed="true"><span aria-hidden="true">◉</span>Scannen</button>

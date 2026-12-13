@@ -1,5 +1,5 @@
 // Offline-Speicher: alles einmal laden, danach aus dem Cache
-const V = 'ks-v10';
+const V = 'ks-v11';
 const FILES = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
   'data/pokemon.json', 'data/magic.json', 'tess/tesseract.min.js', 'tess/worker.min.js',
   'tess/core/tesseract-core-lstm.wasm.js', 'tess/core/tesseract-core-simd-lstm.wasm.js',

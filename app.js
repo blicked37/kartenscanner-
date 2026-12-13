@@ -526,16 +526,18 @@ async function loadOracle() {
   if (ORA) return ORA;
   if (!oraLoading) oraLoading = (async () => {
     await loadDB('mtg');
-    $('bCount').textContent = 'Lade Regeltexte (ca. 3 MB, nur beim ersten Mal) …';
+    $('bCount').textContent = 'Lade Regeltexte (ca. 5 MB, nur beim ersten Mal) …';
     const j = await (await fetch('data/magic_oracle.json')).json();
     const N = DB.mtg.names;
-    ORA = { fmt: j.fmt, list: j.o.map((o, i) => ({ i, en: N[i].en, de: N[i].de, cost: o[0], cmc: o[1], col: o[2], id: o[3], tEn: o[4], tDe: o[5], xEn: o[6], xDe: o[7], pt: o[8], leg: o[9],
+    ORA = { fmt: j.fmt, list: j.o.map((o, i) => ({ i, en: N[i].en, de: N[i].de, cost: o[0], cmc: o[1], col: o[2], id: o[3], tEn: o[4], tDe: o[5], xEn: o[6], xDe: o[7], pt: o[8], leg: o[9], img: o[10] || '', imgDe: o[11] || '',
       hay: (N[i].en + ' ' + N[i].de + ' ' + o[4] + ' ' + o[5] + ' ' + o[6] + ' ' + o[7]).toLowerCase() })).filter(c => c.tEn) };
     $('bFmt').innerHTML = '<option value="">alle</option>' + ORA.fmt.map((f, b) => `<option value="${b}">${FMT_DE[f] || f}</option>`).join('');
     return ORA;
   })();
   try { return await oraLoading; } catch (e) { oraLoading = null; throw e; }
 }
+const sfImg = (id, size) => id ? `https://cards.scryfall.io/${size}/front/${id[0]}/${id[1]}/${id}.jpg` : '';
+function cardImg(c) { const de = langPref() === 'Deutsch' && c.imgDe; return { src: sfImg(de ? c.imgDe : c.img, 'normal'), alt: sfImg(c.img, 'normal') }; }
 function symHTML(cost) {
   return String(cost || '').replace(/\{([^}]+)\}/g, (_, t) => {
     const k = t.replace('/', '');
@@ -599,15 +601,23 @@ function runBuild() {
     const have = C.filter(x => x.name_en === c.en).reduce((s, x) => s + (+x.anzahl || 0), 0);
     const inDeck = d?.cards['n:' + c.en]?.anzahl || 0;
     const nm = c.de || c.en, txt = c.xDe || c.xEn, tl = c.tDe || c.tEn;
-    return `<div class="bcard"><div class="top"><span><span class="nm">${esc(nm)}</span>${c.de && c.de !== c.en ? ' <span class="muted">(' + esc(c.en) + ')</span>' : ''}</span><span>${symHTML(c.cost)}</span></div>
+    const im = $('bImg').checked ? cardImg(c) : null;
+    return `<div class="bcard${im && im.src ? ' withimg' : ''}">${im && im.src ? `<img class="cimg" loading="lazy" src="${esc(im.src)}" data-alt="${esc(im.alt)}" alt="${esc(nm)}" data-z="${i}">` : ''}<div class="binfo"><div class="top"><span><span class="nm">${esc(nm)}</span>${c.de && c.de !== c.en ? ' <span class="muted">(' + esc(c.en) + ')</span>' : ''}</span><span>${symHTML(c.cost)}</span></div>
       <div class="tl">${esc(tl)}${c.pt ? ' · ' + esc(c.pt) : ''}</div>
       ${txt ? `<div class="tx">${esc(txt)}</div>` : ''}
       <div class="acts">${have ? `<span class="own2">${have}× in der Sammlung</span>` : '<span class="muted">nicht in der Sammlung</span>'}
-        ${d ? `<button class="go" data-b="${i}">+ ins Deck${inDeck ? ' (' + inDeck + ')' : ''}</button>` : ''}</div></div>`;
+        ${d ? `<button class="go" data-b="${i}">+ ins Deck${inDeck ? ' (' + inDeck + ')' : ''}</button>` : ''}</div></div></div>`;
   }).join('') + (bRes.length > bOpen ? `<button id="bMore">Weitere ${Math.min(40, bRes.length - bOpen)} zeigen</button>` : '');
 }
+/* Bild fehlt auf Deutsch -> englisches nehmen */
+$('bList').addEventListener('error', e => { const im = e.target; if (im.tagName === 'IMG' && im.dataset.alt && im.src !== im.dataset.alt) im.src = im.dataset.alt; else if (im.tagName === 'IMG') im.remove(); }, true);
+$('bImg').addEventListener('change', () => { try { localStorage.setItem('kb_bimg', $('bImg').checked ? '1' : '0'); } catch {} runBuild(); });
+try { if (localStorage.getItem('kb_bimg') === '0') $('bImg').checked = false; } catch {}
+$('zoom').addEventListener('click', () => { $('zoom').hidden = true; });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') $('zoom').hidden = true; });
 $('bList').addEventListener('click', e => {
   if (e.target.id === 'bMore') { bOpen += 40; runBuild(); return; }
+  if (e.target.dataset.z != null) { const zi = $('zoomImg'); zi.src = e.target.src; zi.alt = e.target.alt; $('zoom').hidden = false; return; }
   const t = e.target.closest('.tx'); if (t) { t.classList.toggle('open'); return; }
   const b = e.target.closest('[data-b]'); if (!b) return;
   const c = bRes[+b.dataset.b], d = decks().find(x => x.id === $('bDeck').value); if (!c || !d) return;
@@ -933,7 +943,7 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '10 (13.12.2026)';
+const VERSION = '11 (13.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 if ('serviceWorker' in navigator) {
   const had = !!navigator.serviceWorker.controller;
