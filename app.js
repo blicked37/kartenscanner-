@@ -187,10 +187,11 @@ function addCard(h, opts = {}) {
   const k = keyOf(c), C = coll(), old = C[k]?.anzahl || 0;
   C[k] = { ...c, anzahl: old + 1, geaendert: Date.now() };
   persist();
-  const d = activeDeck();
+  let d = activeDeck(), blocked = '';
+  if (d && (blocked = ruleBlock(d, c))) d = null;
   if (d) { deckAdd(d, k, c); persistDecks(); }
   lastAdd = { g: game, k, old, deck: d?.id || null };
-  $('toastTxt').textContent = '✓ ' + name + ' (' + (h.setcode ? h.setcode + ' ' : '') + h.nummer + ')' + (old ? ' – jetzt ' + (old + 1) + '×' : ' eingetragen') + (d ? ' · auch in „' + d.name + '“' : '');
+  $('toastTxt').textContent = '✓ ' + name + ' (' + (h.setcode ? h.setcode + ' ' : '') + h.nummer + ')' + (old ? ' – jetzt ' + (old + 1) + '×' : ' eingetragen') + (d ? ' · auch in „' + d.name + '“' : '') + (blocked ? ' · nicht ins Deck: ' + blocked : '');
   $('toast').hidden = false; $('btnUndo').disabled = false;
   if ($('optSound').checked) feedback();
   renderColl(); renderDecks();
@@ -360,6 +361,7 @@ $('list').addEventListener('click', async e => {
   setTimeout(() => b.textContent = 'Link kopieren', 1500);
 });
 $('q').addEventListener('input', renderColl);
+$('collReset').addEventListener('click', () => { $('q').value = ''; $('sort').value = 'nr'; $('onlyMissing').checked = false; renderColl(); if (!$('viewSet').hidden) renderSetView(); });
 $('sort').addEventListener('change', renderColl);
 $('list').addEventListener('click', e => {
   const b = e.target.closest('button[data-a]'); if (!b) return;
@@ -462,30 +464,149 @@ function deckText(d) {
   return Object.values(d.cards).sort((a, b) => String(a.name).localeCompare(String(b.name), 'de'))
     .map(c => game === 'mtg' ? (c.setcode ? `${c.anzahl} ${c.name_en || c.name} (${c.setcode}) ${c.nummer}` : `${c.anzahl} ${c.name_en || c.name}`) : `${c.anzahl} ${c.name} ${c.setcode || ''} ${c.nummer}`.replace(/\s+/g, ' ')).join('\n');
 }
+/* ---------- Magic-Regeln und Statistik ---------- */
+const FORMATS = { '': 'freies Deck', constructed: 'Konstruiert (60 Karten, max. 4 gleiche)', commander: 'Commander (100 Karten, je 1×, Farbidentität)' };
+const oraFor = c => (ORA && c?.name_en) ? ORA.byEn.get(c.name_en) || null : null;
+const isBasic = o => !!o && (/\bBasic\b/.test(o.tEn) || /A deck can have any number of cards named/i.test(o.xEn));
+function deckIdentity(d) {
+  const ks = d.commander || []; if (!ks.length) return null;
+  const set = new Set(); for (const k of ks) { const o = oraFor(d.cards[k]); if (o) for (const x of o.id) set.add(x); }
+  return set;
+}
+/* darf diese Karte (noch einmal) ins Deck? liefert Begründung oder '' */
+function ruleBlock(d, c, add = 1) {
+  if (game !== 'mtg' || !d?.format) return '';
+  const o = oraFor(c); if (!o) return '';
+  const have = Object.values(d.cards).filter(x => x.name_en === c.name_en).reduce((s, x) => s + x.anzahl, 0);
+  if (!isBasic(o)) {
+    if (d.format === 'constructed' && have + add > 4) return 'Höchstens 4 gleiche Karten (Playset) – ' + (c.name || c.name_en) + ' ist schon 4× drin.';
+    if (d.format === 'commander' && have + add > 1) return 'Im Commander ist jede Karte nur 1× erlaubt.';
+  }
+  if (d.format === 'commander') {
+    const idn = deckIdentity(d);
+    if (idn && ![...o.id].every(x => idn.has(x))) return (c.name || c.name_en) + ' passt nicht zur Farbidentität des Commanders.';
+  }
+  return '';
+}
+function deckIssues(d) {
+  if (game !== 'mtg' || !d.format || !ORA) return [];
+  const out = [], n = Object.values(d.cards).reduce((s, c) => s + c.anzahl, 0);
+  const byName = new Map(); for (const c of Object.values(d.cards)) byName.set(c.name_en, (byName.get(c.name_en) || 0) + c.anzahl);
+  const max = d.format === 'commander' ? 1 : 4;
+  for (const [nm, cnt] of byName) { const o = ORA.byEn.get(nm); if (o && !isBasic(o) && cnt > max) out.push(`${cnt}× ${o.de || nm} (erlaubt: ${max})`); }
+  if (d.format === 'commander') {
+    const idn = deckIdentity(d);
+    if (!idn) out.push('Noch kein Commander gewählt – tippe bei einer legendären Kreatur auf ★.');
+    else for (const c of Object.values(d.cards)) { const o = oraFor(c); if (o && ![...o.id].every(x => idn.has(x))) out.push((o.de || o.en) + ' passt nicht zur Farbidentität'); }
+    if (n !== 100) out.push(n + ' von 100 Karten');
+  } else if (n < 60) out.push(n + ' von mindestens 60 Karten');
+  return out;
+}
+const FUNCS = [
+  ['Karten ziehen', /\bdraws? (a|an|one|two|three|four|five|x|that many|cards?)\b|draw (a|two|three) cards?/],
+  ['Kreaturen entfernen', /(destroy|exile) (up to \w+ )?(another )?target[^.]*creature/],
+  ['Artefakte zerstören', /(destroy|exile) (up to \w+ )?target[^.]*artifact/],
+  ['Verzauberungen zerstören', /(destroy|exile) (up to \w+ )?target[^.]*enchantment/],
+  ['Planeswalker entfernen', /(destroy|exile) (up to \w+ )?target[^.]*planeswalker/],
+  ['Länder zerstören', /destroy target[^.]*\bland\b/],
+  ['Beliebige bleibende Karte entfernen', /(destroy|exile) target (nonland )?permanent/],
+  ['Konter (Zauber neutralisieren)', /counter target[^.]*(spell|ability)/],
+  ['Schaden an Kreaturen/Spielern', /deals? [^.]*damage to (any target|target creature|target player|target opponent|each creature|each opponent)/],
+  ['Massenvernichtung', /(destroy|exile) all (creatures|nonland permanents|artifacts|enchantments|permanents)|all creatures get -|deals? [^.]*damage to each creature/],
+  ['Zurück auf die Hand', /return (up to \w+ )?target[^.]* to (its|their) owner'?s?'? hand/],
+  ['Mana-Beschleunigung', /search your library for [^.]*\bland card|\badd \{[wubrgc]\}|\badd (one|two|three) mana/],
+  ['Karten suchen (Tutor)', /search your library for (a|an|up to \w+) (?![^.]*\bland\b)[^.]*card/],
+  ['Spielsteine erzeugen', /create[^.]* tokens?/],
+  ['Lebenspunkte gewinnen', /(you|target player) gains? \w+ life/],
+  ['Aus dem Friedhof zurückholen', /return[^.]* from (your|a) graveyard/],
+  ['Abwerfen lassen', /(target|each) (player|opponent)[^.]* discards?/]
+];
+const TYPES_DE = [['Creature', 'Kreaturen'], ['Instant', 'Spontanzauber'], ['Sorcery', 'Hexereien'], ['Artifact', 'Artefakte'], ['Enchantment', 'Verzauberungen'], ['Planeswalker', 'Planeswalker'], ['Battle', 'Kämpfe'], ['Land', 'Länder']];
+const COLOR_DE = { W: 'Weiß', U: 'Blau', B: 'Schwarz', R: 'Rot', G: 'Grün' };
+function deckStats(d) {
+  if (game !== 'mtg' || !ORA) return '';
+  const rows = Object.values(d.cards).map(c => [c, oraFor(c)]).filter(([, o]) => o);
+  if (!rows.length) return '';
+  const curve = new Array(8).fill(0), colors = { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0, M: 0 }, pips = { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 }, types = {};
+  let mvSum = 0, mvN = 0;
+  const funcs = FUNCS.map(([label]) => ({ label, n: 0, names: [] }));
+  for (const [c, o] of rows) {
+    const n = c.anzahl, land = /\bLand\b/.test(o.tEn);
+    if (!land) { curve[Math.min(7, Math.floor(o.cmc))] += n; mvSum += o.cmc * n; mvN += n; }
+    if (!land) { if (!o.col) colors.C += n; else if (o.col.length > 1) colors.M += n; for (const x of o.col) colors[x] += n; }
+    for (const m of (o.cost.match(/\{[^}]+\}/g) || [])) { const t = m.slice(1, -1); for (const x of 'WUBRG') if (t.includes(x)) pips[x] += n; if (t === 'C') pips.C += n; }
+    for (const [en, de] of TYPES_DE) if (new RegExp('\\b' + en + '\\b').test(o.tEn.split('—')[0])) types[de] = (types[de] || 0) + n;
+    const txt = o.xEn.toLowerCase();
+    FUNCS.forEach(([label, re], fi) => { if ((!land || !label.startsWith('Mana')) && re.test(txt)) { funcs[fi].n += n; funcs[fi].names.push((n > 1 ? n + '× ' : '') + (o.de || o.en)); } });
+  }
+  const maxC = Math.max(1, ...curve);
+  const bar = (lab, v, max, cls = '') => `<div class="sbar"><span>${lab}</span><i class="${cls}" style="width:${Math.max(v ? 4 : 0, v / max * 100)}%"></i><b>${v}</b></div>`;
+  const colMax = Math.max(1, ...Object.values(colors)), pipMax = Math.max(1, ...Object.values(pips)), typMax = Math.max(1, ...Object.values(types));
+  const fl = funcs.filter(f => f.n);
+  return `<div class="stats2">
+    <div><h4>Manakurve <small>Ø ${mvN ? (mvSum / mvN).toFixed(2).replace('.', ',') : '–'} (ohne Länder)</small></h4>
+      <div class="curve">${curve.map((v, i) => `<div><b>${v || ''}</b><i style="height:${v / maxC * 100}%"></i><span>${i === 7 ? '7+' : i}</span></div>`).join('')}</div></div>
+    <div><h4>Farben der Karten</h4>${Object.entries(colors).filter(([, v]) => v).map(([k, v]) => bar(k === 'C' ? 'Farblos' : k === 'M' ? 'Mehrfarbig' : COLOR_DE[k], v, colMax, 'c' + k)).join('') || '<p class="muted">–</p>'}</div>
+    <div><h4>Manasymbole in den Kosten</h4>${Object.entries(pips).filter(([, v]) => v).map(([k, v]) => bar(`<span class="sym s${k}">${k === 'C' ? '◇' : k}</span>`, v, pipMax, 'c' + k)).join('') || '<p class="muted">–</p>'}</div>
+    <div><h4>Kartentypen</h4>${Object.entries(types).map(([k, v]) => bar(k, v, typMax)).join('')}</div>
+    ${fl.length ? `<div class="wide"><h4>Was das Deck kann</h4>${fl.map(f => `<details class="fn"><summary><b>${f.n}</b> ${esc(f.label)}</summary><p class="muted">${esc(f.names.join(', '))}</p></details>`).join('')}</div>` : ''}
+  </div>`;
+}
+const openDecks = new Set();
 function renderDecks() {
-  const act = $('optDeck').value, C = coll();
-  $('decks').innerHTML = decks().map(d => {
+  const act = $('optDeck').value, C = coll(), q = ($('deckQ')?.value || '').trim().toLowerCase(), flt = $('deckF')?.value || '';
+  if (game === 'mtg' && !ORA && decks().length) loadOracle().then(() => renderDecks()).catch(() => {});
+  const list = decks().filter(d => {
+    if (q && !(d.name.toLowerCase().includes(q) || Object.values(d.cards).some(c => String(c.name).toLowerCase().includes(q) || String(c.name_en || '').toLowerCase().includes(q)))) return false;
+    if (flt === 'commander' && d.format !== 'commander') return false;
+    if (flt === 'constructed' && d.format !== 'constructed') return false;
+    if (flt === 'missing' && !Object.entries(d.cards).some(([k, c]) => ownedFor(k, c) < c.anzahl)) return false;
+    return true;
+  });
+  $('decks').innerHTML = list.map(d => {
     const cs = Object.entries(d.cards), n = cs.reduce((s, [, c]) => s + c.anzahl, 0);
     const dv = cs.reduce((s, [k, c]) => s + ((C[k]?.preis ?? null) != null ? C[k].preis * c.anzahl : 0), 0);
-    return `<div class="deck${d.id === act ? ' active' : ''}" data-d="${esc(d.id)}">
-      <h3><span>${esc(d.name)}${d.id === act ? '<span class="tag">wird befüllt</span>' : ''}</span><small>${n} Karten · ${cs.length} verschiedene${dv ? ' · ' + eur(dv) : ''}</small></h3>
-      ${cs.sort((a, b) => String(a[1].name).localeCompare(String(b[1].name), 'de')).map(([k, c]) => `<div class="card" data-k="${esc(k)}"><span class="nr">${esc(c.anzahl)}×</span>
-        <span><span class="nm">${esc(c.name)}</span><br><span class="muted">${esc([c.setcode, c.nummer].filter(Boolean).join(' '))}</span> ${ownTag(k, c)}</span>
-        <span class="step"><button data-x="-1" aria-label="eine weniger im Deck">−</button><button data-x="1" aria-label="eine mehr im Deck">+</button></span></div>`).join('') || '<p class="muted">Noch leer. Wähl oben bei „Eintragen in“ dieses Deck und scanne los, oder tipp in der Sammlung auf „→ Deck“.</p>'}
+    const issues = deckIssues(d), isOpen = openDecks.has(d.id) || (q && cs.length);
+    const idn = d.format === 'commander' ? deckIdentity(d) : null;
+    const cmd = new Set(d.commander || []);
+    return `<details class="deck${d.id === act ? ' active' : ''}" data-d="${esc(d.id)}"${isOpen ? ' open' : ''}>
+      <summary><span class="dname">${esc(d.name)}${d.id === act ? '<span class="tag">wird befüllt</span>' : ''}${issues.length ? '<span class="tag warn">' + issues.length + ' Hinweis' + (issues.length > 1 ? 'e' : '') + '</span>' : ''}</span>
+        <small>${n} Karten${d.format ? ' · ' + (d.format === 'commander' ? 'Commander' : 'Konstruiert') : ''}${idn ? ' · ' + [...idn].map(x => `<span class="sym s${x}">${x}</span>`).join('') : ''}${dv ? ' · ' + eur(dv) : ''}</small></summary>
+      ${game === 'mtg' ? `<label class="deckpick">Format / Regeln<select data-fmt="1">${Object.entries(FORMATS).map(([k, v]) => `<option value="${k}"${(d.format || '') === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label>` : ''}
+      ${issues.length ? `<ul class="issues">${issues.slice(0, 12).map(t => `<li>${esc(t)}</li>`).join('')}${issues.length > 12 ? `<li>… und ${issues.length - 12} weitere</li>` : ''}</ul>` : ''}
+      ${deckStats(d)}
+      <h4 style="margin-top:14px">Karten</h4>
+      ${cs.sort((a, b) => (cmd.has(b[0]) - cmd.has(a[0])) || String(a[1].name).localeCompare(String(b[1].name), 'de')).map(([k, c]) => `<div class="card" data-k="${esc(k)}"><span class="nr">${esc(c.anzahl)}×</span>
+        <span><span class="nm">${cmd.has(k) ? '★ ' : ''}${esc(c.name)}</span><br><span class="muted">${esc([c.setcode, c.nummer].filter(Boolean).join(' '))}</span> ${ownTag(k, c)}</span>
+        <span class="step">${d.format === 'commander' ? `<button data-x="cmd" class="toDeck" aria-label="als Commander markieren" title="Commander">${cmd.has(k) ? '★' : '☆'}</button>` : ''}<button data-x="-1" aria-label="eine weniger im Deck">−</button><button data-x="1" aria-label="eine mehr im Deck">+</button></span></div>`).join('') || '<p class="muted">Noch leer. Im Deckbau Karten suchen oder beim Scannen dieses Deck wählen.</p>'}
       <div class="row">${d.id === act ? '' : '<button data-x="use">Dieses Deck befüllen</button>'}<button data-x="copy">Deckliste kopieren</button><button data-x="miss">Fehlende kopieren</button><button data-x="ren">Umbenennen</button><button class="del" data-x="del">Deck löschen</button></div>
-    </div>`;
-  }).join('') || '<p class="muted">Noch keine Decks.</p>';
+    </details>`;
+  }).join('') || `<p class="muted">${decks().length ? 'Kein Deck passt zur Suche.' : 'Noch keine Decks.'}</p>`;
 }
+$('decks').addEventListener('toggle', e => { const d = e.target.closest?.('details.deck'); if (!d || e.target !== d) return; if (d.open) openDecks.add(d.dataset.d); else openDecks.delete(d.dataset.d); }, true);
+$('decks').addEventListener('change', e => {
+  if (!e.target.dataset.fmt) return;
+  const d = decks().find(x => x.id === e.target.closest('.deck').dataset.d); if (!d) return;
+  d.format = e.target.value; persistDecks(); openDecks.add(d.id); renderDecks();
+});
+for (const id of ['deckQ', 'deckF']) $(id).addEventListener(id === 'deckQ' ? 'input' : 'change', renderDecks);
+$('deckReset').addEventListener('click', () => { $('deckQ').value = ''; $('deckF').value = ''; renderDecks(); });
 $('decks').addEventListener('click', async e => {
   const b = e.target.closest('button[data-x]'); if (!b) return;
   const box = b.closest('.deck'), d = decks().find(x => x.id === box.dataset.d); if (!d) return;
   const x = b.dataset.x, row = b.closest('.card');
   if (row) {
     const k = row.dataset.k, c = d.cards[k]; if (!c) return;
+    if (x === 'cmd') {
+      d.commander = d.commander || [];
+      d.commander = d.commander.includes(k) ? d.commander.filter(y => y !== k) : [...d.commander, k];
+      persistDecks(); renderDecks(); return;
+    }
     if (x === '1') {
+      const why = ruleBlock(d, c); if (why) { b.closest('.deck').querySelector('.issues')?.remove(); msgDeck(b, why); return; }
       c.anzahl++;
       const C = coll(); if (C[k]) { C[k].anzahl = Math.max(C[k].anzahl, deckNeed(k)); persist(); renderColl(); }
-    } else if (--c.anzahl < 1) delete d.cards[k];
+    } else if (--c.anzahl < 1) { delete d.cards[k]; if (d.commander) d.commander = d.commander.filter(y => y !== k); }
     persistDecks(); renderDecks(); return;
   }
   if (x === 'use') { $('optDeck').value = d.id; $('optDeck').dispatchEvent(new Event('change')); showPage('scan'); }
@@ -497,7 +618,7 @@ $('decks').addEventListener('click', async e => {
   if (x === 'copy') { try { await navigator.clipboard.writeText(deckText(d)); b.textContent = 'Kopiert ✓'; } catch { b.textContent = 'Kopieren blockiert'; } setTimeout(() => b.textContent = 'Deckliste kopieren', 1500); }
   if (x === 'ren') {
     const inp = document.createElement('input'); inp.value = d.name; inp.setAttribute('aria-label', 'Neuer Deckname');
-    const h = box.querySelector('h3 span'); h.replaceWith(inp); inp.focus(); inp.select();
+    b.replaceWith(inp); inp.focus(); inp.select();
     const done = () => { const v = inp.value.trim(); if (v) d.name = v; persistDecks(); fillDeckPick(); renderDecks(); };
     inp.addEventListener('keydown', ev => { if (ev.key === 'Enter') done(); }); inp.addEventListener('blur', done, { once: true });
   }
@@ -506,6 +627,7 @@ $('decks').addEventListener('click', async e => {
     DECKS[game] = decks().filter(y => y !== d); persistDecks(); fillDeckPick(); renderDecks(); renderColl();
   }
 });
+function msgDeck(b, t) { const r = b.closest('.card'); const p = document.createElement('div'); p.className = 'rulemsg'; p.textContent = t; r.after(p); setTimeout(() => p.remove(), 3500); }
 /* Besitz einer Deckkarte: bei gescannten Karten genau dieser Druck, bei Deckbau-Karten jede Ausgabe mit gleichem Namen */
 function ownedFor(k, c) {
   const C = coll(); if (C[k]) return C[k].anzahl || 0;
@@ -529,8 +651,9 @@ async function loadOracle() {
     $('bCount').textContent = 'Lade Regeltexte (ca. 5 MB, nur beim ersten Mal) …';
     const j = await (await fetch('data/magic_oracle.json')).json();
     const N = DB.mtg.names;
-    ORA = { fmt: j.fmt, list: j.o.map((o, i) => ({ i, en: N[i].en, de: N[i].de, cost: o[0], cmc: o[1], col: o[2], id: o[3], tEn: o[4], tDe: o[5], xEn: o[6], xDe: o[7], pt: o[8], leg: o[9], img: o[10] || '', imgDe: o[11] || '',
+    ORA = { fmt: j.fmt, byEn: null, list: j.o.map((o, i) => ({ i, en: N[i].en, de: N[i].de, cost: o[0], cmc: o[1], col: o[2], id: o[3], tEn: o[4], tDe: o[5], xEn: o[6], xDe: o[7], pt: o[8], leg: o[9], img: o[10] || '', imgDe: o[11] || '',
       nameHay: norm(N[i].en) + ' ' + norm(N[i].de), hay: (o[6] + ' ' + o[7]).toLowerCase() })).filter(c => c.tEn) };
+    ORA.byEn = new Map(ORA.list.map(c => [c.en, c]));
     $('bFmt').innerHTML = '<option value="">alle</option>' + ORA.fmt.map((f, b) => `<option value="${b}">${FMT_DE[f] || f}</option>`).join('');
     return ORA;
   })();
@@ -563,8 +686,10 @@ const selM = () => [...document.querySelectorAll('#bCmc [aria-pressed=true]')].m
 for (const b of document.querySelectorAll('#bColors button, #bCmc button')) b.addEventListener('click', () => { b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'); bOpen = 20; runBuild(); });
 let bt;
 for (const id of ['bName', 'bText', 'bSub']) $(id).addEventListener('input', () => { clearTimeout(bt); bt = setTimeout(() => { bOpen = 20; runBuild(); }, 250); });
-for (const id of ['bType', 'bCMode', 'bFmt', 'bSort', 'bOwned']) $(id).addEventListener('change', () => { bOpen = 20; runBuild(); });
+for (const id of ['bType', 'bCMode', 'bFmt', 'bSort', 'bOwned', 'bFit']) $(id).addEventListener('change', () => { bOpen = 20; runBuild(); });
+$('bReset2').addEventListener('click', () => $('bReset').click());
 $('bReset').addEventListener('click', () => {
+  $('zoom').hidden = true; document.body.style.overflow = '';
   $('bName').value = ''; $('bText').value = ''; $('bSub').value = ''; $('bType').value = ''; $('bFmt').value = ''; $('bOwned').checked = false; $('bCMode').value = 'any';
   for (const b of document.querySelectorAll('#bColors button, #bCmc button')) b.setAttribute('aria-pressed', 'false');
   bOpen = 20; runBuild();
@@ -578,6 +703,7 @@ function runBuild() {
   const fmt = $('bFmt').value, owned = $('bOwned').checked;
   const own = owned ? new Set(Object.values(coll('mtg')).map(c => c.name_en)) : null;
   const typeParts = type ? type.split(' ') : [];
+  const bd = decks().find(x => x.id === $('bDeck').value), fitId = $('bFit').checked && bd?.format === 'commander' ? deckIdentity(bd) : null;
   bRes = ORA.list.filter(c => {
     if (nameQ.length && !nameQ.every(w => c.nameHay.includes(w))) return false;
     if (words.length && !words.every(w => c.hay.includes(w))) return false;
@@ -586,6 +712,7 @@ function runBuild() {
     if (cm.length && !cm.some(v => v === 7 ? c.cmc >= 7 : Math.floor(c.cmc) === v)) return false;
     if (fmt !== '' && !(c.leg & (1 << +fmt))) return false;
     if (own && !own.has(c.en)) return false;
+    if (fitId && ![...c.id].every(x => fitId.has(x))) return false;
     if (cols.length) {
       const want = cols.filter(x => x !== 'C'), colorless = cols.includes('C');
       const cc = mode === 'id' ? c.id : c.col;
@@ -601,6 +728,7 @@ function runBuild() {
   const rank = c => { if (!q) return 0; const de = norm(c.de), en = norm(c.en); return de === q || en === q ? 0 : de.startsWith(q) || en.startsWith(q) ? 1 : 2; };
   bRes.sort((a, b) => rank(a) - rank(b) || base(a, b));
   $('bCount').textContent = bRes.length.toLocaleString('de-DE') + ' Karten gefunden';
+  $('bCountTop').textContent = $('bCount').textContent;
   const C = Object.values(coll('mtg')), d = decks().find(x => x.id === $('bDeck').value);
   $('bList').innerHTML = bRes.slice(0, bOpen).map((c, i) => {
     const have = C.filter(x => x.name_en === c.en).reduce((s, x) => s + (+x.anzahl || 0), 0);
@@ -634,12 +762,13 @@ function zOwn(c, d) {
 }
 const zBtn = (c, d) => '+ ins Deck „' + esc(d.name) + '“';
 function openZoom(i) {
+  if ($('zoom').hidden) try { history.pushState({ pg: curPage, zoom: 1 }, ''); } catch {}
   zList = bRes.slice(0, Math.max(bOpen, i + 1));
   $('zRail').innerHTML = zList.map(zSlide).join('') + (bRes.length > zList.length ? '<div class="zs"><button class="go" id="zMore">Weitere Karten laden</button></div>' : '');
   $('zoom').hidden = false; document.body.style.overflow = 'hidden';
   requestAnimationFrame(() => { $('zRail').scrollLeft = i * $('zRail').clientWidth; zPos(); });
 }
-function closeZoom() { $('zoom').hidden = true; document.body.style.overflow = ''; runBuild(); }
+function closeZoom(fromHistory) { if (!fromHistory && history.state?.zoom) { history.back(); return; } $('zoom').hidden = true; document.body.style.overflow = ''; runBuild(); }
 const zIdx = () => Math.round($('zRail').scrollLeft / Math.max(1, $('zRail').clientWidth));
 function zPos() { $('zPos').textContent = Math.min(zIdx() + 1, zList.length) + ' / ' + bRes.length; }
 function zGo(dir) { const r = $('zRail'); r.scrollTo({ left: (zIdx() + dir) * r.clientWidth, behavior: 'smooth' }); }
@@ -657,7 +786,7 @@ $('zRail').addEventListener('click', e => {
   const b = e.target.closest('[data-zb],[data-zm]'); if (!b) return;
   const i = +(b.dataset.zb ?? b.dataset.zm), c = zList[i], d = decks().find(x => x.id === $('bDeck').value); if (!c || !d) return;
   const k = 'n:' + c.en;
-  if (b.dataset.zb != null) deckAdd(d, k, { name: c.de || c.en, name_en: c.en, setcode: '', nummer: '', edition: '' });
+  if (b.dataset.zb != null) { const why = ruleBlock(d, { name: c.de || c.en, name_en: c.en }); if (why) { b.textContent = why; setTimeout(() => { b.innerHTML = zBtn(c, d); }, 2200); return; } deckAdd(d, k, { name: c.de || c.en, name_en: c.en, setcode: '', nummer: '', edition: '' }); }
   else if (d.cards[k] && --d.cards[k].anzahl < 1) delete d.cards[k];
   persistDecks(); renderDecks(); fillDeckPick();
   const o = $('zRail').querySelector(`[data-own="${i}"]`); if (o) o.innerHTML = zOwn(c, d);
@@ -669,6 +798,7 @@ $('bList').addEventListener('click', e => {
   const t = e.target.closest('.tx'); if (t) { t.classList.toggle('open'); return; }
   const b = e.target.closest('[data-b]'); if (!b) return;
   const c = bRes[+b.dataset.b], d = decks().find(x => x.id === $('bDeck').value); if (!c || !d) return;
+  const why = ruleBlock(d, { name: c.de || c.en, name_en: c.en }); if (why) { b.textContent = '✕ nicht erlaubt'; $('bCount').textContent = why; setTimeout(() => runBuild(), 2200); return; }
   deckAdd(d, 'n:' + c.en, { name: c.de || c.en, name_en: c.en, setcode: '', nummer: '', edition: '' });
   persistDecks(); renderDecks(); fillDeckPick();
   const n = d.cards['n:' + c.en].anzahl; b.textContent = '+ ins Deck (' + n + ')';
@@ -986,7 +1116,9 @@ function flash() { $('guide').classList.add('hit'); setTimeout(() => $('guide').
 
 /* ================= Reiter ================= */
 let curPage = 'scan';
-function showPage(pg) {
+function showPage(pg, fromHistory) {
+  if (pg !== 'scan' && torch) setTorch(false);
+  if (!fromHistory && pg !== curPage) try { history.pushState({ pg }, ''); } catch {}
   curPage = pg;
   for (const id of ['scan', 'coll', 'decks', 'build']) $('pg-' + id).hidden = id !== pg;
   for (const b of document.querySelectorAll('nav.bottom button')) b.setAttribute('aria-pressed', b.dataset.pg === pg);
@@ -1023,8 +1155,24 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '14 (13.12.2026)';
+const VERSION = '15 (13.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
+/* Zurück-Wischen: erst Großansicht schließen, dann Reiter zurück, App erst beim zweiten Mal auf der Startseite verlassen */
+let backAt = 0;
+try { history.replaceState({ root: 1 }, ''); history.pushState({ pg: 'scan' }, ''); } catch {}
+window.addEventListener('popstate', e => {
+  const st = e.state || {};
+  if (!$('zoom').hidden && !st.zoom) { closeZoom(true); return; }
+  if (st.root) {
+    if (Date.now() - backAt < 2000) { history.back(); return; }
+    backAt = Date.now();
+    try { history.pushState({ pg: curPage }, ''); } catch {}
+    $('toastTxt').textContent = 'Zum Schließen nochmal zurückwischen.'; $('btnUndo').disabled = true; $('toast').hidden = false;
+    setTimeout(() => { if ($('toastTxt').textContent.startsWith('Zum Schließen')) $('toast').hidden = true; }, 2000);
+    return;
+  }
+  if (st.pg) showPage(st.pg, true);
+});
 if ('serviceWorker' in navigator) {
   const had = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});

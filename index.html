@@ -157,6 +157,28 @@ body.deckon .deckbar{outline:2px solid var(--main)}
 .pbar i{display:block;height:100%;background:var(--ok)}
 .deckpick{display:grid;gap:4px;font-size:13px;color:var(--soft);margin-top:12px}
 .deck{margin-top:14px;border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.deck>summary{list-style:none;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center;font-size:18px;font-weight:800;cursor:pointer}
+.deck>summary::-webkit-details-marker{display:none}
+.deck>summary::before{content:'▸';color:var(--main);margin-inline-end:4px}
+.deck[open]>summary::before{content:'▾'}
+.deck>summary .dname{flex:1}
+.deck>summary small{font-weight:400;color:var(--soft);font-size:14px}
+.tag.warn{background:#d9a441;color:#000}
+.issues{margin:10px 0 0;padding:10px 10px 10px 28px;border-radius:10px;background:light-dark(#fff4dc,#2e2410);font-size:14px}
+.rulemsg{font-size:13px;color:var(--hot);font-weight:600;padding:4px 0}
+.stats2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px;margin-top:14px}
+.stats2 .wide{grid-column:1/-1}
+.stats2 h4{margin:0 0 6px;font-size:15px}.stats2 h4 small{font-weight:400;color:var(--soft)}
+.curve{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px;height:110px;align-items:end}
+.curve div{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;font-size:12px}
+.curve i{display:block;width:100%;background:var(--main);border-radius:4px 4px 0 0;min-height:2px}
+.curve b{font-size:12px}.curve span{color:var(--soft)}
+.sbar{display:grid;grid-template-columns:7em minmax(0,1fr) 2.5em;gap:6px;align-items:center;font-size:13px;margin:3px 0}
+.sbar i{display:block;height:10px;border-radius:5px;background:var(--main)}
+.sbar b{text-align:end}
+.sbar i.cW{background:#e9dfa8}.sbar i.cU{background:#4f8fd0}.sbar i.cB{background:#3b3532}.sbar i.cR{background:#d9533e}.sbar i.cG{background:#3f9663}.sbar i.cC{background:#a9a29a}.sbar i.cM{background:#c9a43a}
+.fn{margin:4px 0;padding:6px 10px;background:var(--field);border-radius:10px}
+.fn summary{font-weight:400}.fn p{margin:6px 0 2px}
 .deck.active{border:2px solid var(--main)}
 .deck h3{font-size:18px;font-weight:800;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center}
 .deck h3 small{font-weight:400;color:var(--soft);font-size:14px}
@@ -254,6 +276,7 @@ body.deckon .deckbar{outline:2px solid var(--main)}
       <input id="q" type="search" placeholder="Sammlung durchsuchen" aria-label="Sammlung durchsuchen">
       <select id="sort" aria-label="Sortierung"><option value="nr">nach Nummer</option><option value="name">nach Name</option><option value="qty">nach Anzahl</option></select>
     </div>
+    <div class="row"><button id="collReset">Suche zurücksetzen</button></div>
     <div id="list"></div>
     </div>
 
@@ -282,6 +305,9 @@ body.deckon .deckbar{outline:2px solid var(--main)}
     <h2>Decks</h2>
     <p class="muted">Karten, die du in ein Deck einträgst, landen automatisch auch in der Sammlung. Aus einem Deck entfernen lässt sie in der Sammlung.</p>
     <div class="row"><input id="newDeck" placeholder="Name für neues Deck" aria-label="Name für neues Deck" style="flex:1 1 12em"><button class="go" id="btnNewDeck">Deck anlegen</button></div>
+    <div class="tools"><input id="deckQ" type="search" placeholder="Decks durchsuchen (Name oder Karte)" aria-label="Decks durchsuchen">
+      <select id="deckF" aria-label="Decks filtern"><option value="">alle Decks</option><option value="commander">nur Commander</option><option value="constructed">nur Konstruiert</option><option value="missing">mit fehlenden Karten</option></select></div>
+    <div class="row"><button id="deckReset">Suche zurücksetzen</button><span class="muted">Tippe auf ein Deck, um es auf- oder zuzuklappen.</span></div>
     <div id="decks"></div>
   </section>
 
@@ -294,6 +320,7 @@ body.deckon .deckbar{outline:2px solid var(--main)}
     <h2>Deckbuilder</h2>
     <p class="muted" id="bNote">Karten nach Stichworten, Typ, Manawert und Farben suchen und in ein Deck legen. Gilt für Magic.</p>
     <div id="bForm">
+      <div class="row" style="margin-top:0"><span class="muted" id="bCountTop" style="flex:1"></span><button id="bReset2">✕ Alle Filter zurücksetzen</button></div>
       <input id="bName" type="search" placeholder="Kartenname (deutsch oder englisch), z. B. Llanowarelfen" aria-label="Kartenname">
       <input id="bText" type="search" placeholder="Regeltext-Stichwort, z. B. Flugfähigkeit, ziehe eine Karte" aria-label="Stichwort im Regeltext" style="margin-top:8px">
       <details class="filters" open><summary>Filter: Typ, Farben, Manawert, Format</summary>
@@ -319,6 +346,7 @@ body.deckon .deckbar{outline:2px solid var(--main)}
         <label>Sortierung<select id="bSort"><option value="cmc">nach Manawert</option><option value="name">nach Name</option></select></label>
       </div>
       <label class="check"><input type="checkbox" id="bOwned"> Nur Karten aus meiner Sammlung</label>
+      <label class="check"><input type="checkbox" id="bFit" checked> Nur Karten, die zur Farbidentität des gewählten Commander-Decks passen</label>
       </details>
       <label class="check"><input type="checkbox" id="bImg" checked> Kartenbilder zeigen (braucht Internet)</label>
       <label class="deckpick">Hinzufügen zu<select id="bDeck"></select></label>
@@ -343,6 +371,6 @@ body.deckon .deckbar{outline:2px solid var(--main)}
 </nav>
 
 <script src="tess/tesseract.min.js"></script>
-<script src="app.js?v=14"></script>
+<script src="app.js?v=15"></script>
 </body>
 </html>
