@@ -1,5 +1,5 @@
 // Offline-Speicher: alles einmal laden, danach aus dem Cache
-const V = 'ks-v11';
+const V = 'ks-v12';
 const FILES = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
   'data/pokemon.json', 'data/magic.json', 'tess/tesseract.min.js', 'tess/worker.min.js',
   'tess/core/tesseract-core-lstm.wasm.js', 'tess/core/tesseract-core-simd-lstm.wasm.js',
@@ -12,7 +12,7 @@ self.addEventListener('fetch', e => {
   const fresh = e.request.mode === 'navigate' || /\.(html|js|webmanifest)$/.test(u.pathname) && !u.pathname.includes('/tess/');
   if (fresh) {
     // Seite und Programm: erst online neu holen, sonst aus dem Cache (so kommen Updates sofort an)
-    e.respondWith(fetch(e.request).then(r => { const c = r.clone(); caches.open(V).then(k => k.put(e.request, c)); return r; })
+    e.respondWith(fetch(e.request, { cache: 'no-cache' }).then(r => { const c = r.clone(); caches.open(V).then(k => k.put(e.request, c)); return r; })
       .catch(() => caches.match(e.request, { ignoreSearch: true })));
   } else {
     // übrige Dateien: aus dem Cache, sonst laden und für offline merken (z. B. Regeltexte)

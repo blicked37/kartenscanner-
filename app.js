@@ -943,7 +943,7 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '11 (13.12.2026)';
+const VERSION = '12 (13.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 if ('serviceWorker' in navigator) {
   const had = !!navigator.serviceWorker.controller;
