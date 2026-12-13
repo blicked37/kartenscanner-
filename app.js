@@ -643,6 +643,8 @@ function deckNeed(k) { return Math.max(0, ...decks().map(d => d.cards[k]?.anzahl
 
 /* ================= Deckbuilder (Magic) ================= */
 let ORA = null, oraLoading = null, bOpen = 20;
+/* Sonderkarten, die man nicht in normale Decks spielt (Vanguard, Schemes, Planes, Conspiracies, Dungeons …) */
+const NOT_PLAYABLE = /^(Vanguard|Scheme|Ongoing Scheme|Plane|Phenomenon|Conspiracy|Dungeon|Emblem|Hero|Stickers|Card|Token|Bounty|Attraction)\b/;
 const FMT_DE = { standard: 'Standard', pioneer: 'Pioneer', modern: 'Modern', legacy: 'Legacy', vintage: 'Vintage', commander: 'Commander', pauper: 'Pauper', brawl: 'Brawl' };
 async function loadOracle() {
   if (ORA) return ORA;
@@ -652,7 +654,7 @@ async function loadOracle() {
     const j = await (await fetch('data/magic_oracle.json')).json();
     const N = DB.mtg.names;
     ORA = { fmt: j.fmt, byEn: null, list: j.o.map((o, i) => ({ i, en: N[i].en, de: N[i].de, cost: o[0], cmc: o[1], col: o[2], id: o[3], tEn: o[4], tDe: o[5], xEn: o[6], xDe: o[7], pt: o[8], leg: o[9], img: o[10] || '', imgDe: o[11] || '',
-      nameHay: norm(N[i].en) + ' ' + norm(N[i].de), hay: (o[6] + ' ' + o[7]).toLowerCase() })).filter(c => c.tEn) };
+      nameHay: norm(N[i].en) + ' ' + norm(N[i].de), hay: (o[6] + ' ' + o[7]).toLowerCase() })).filter(c => c.tEn && !NOT_PLAYABLE.test(c.tEn)) };
     ORA.byEn = new Map(ORA.list.map(c => [c.en, c]));
     $('bFmt').innerHTML = '<option value="">alle</option>' + ORA.fmt.map((f, b) => `<option value="${b}">${FMT_DE[f] || f}</option>`).join('');
     return ORA;
@@ -1155,7 +1157,7 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '15 (13.12.2026)';
+const VERSION = '16 (13.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 /* Zurück-Wischen: erst Großansicht schließen, dann Reiter zurück, App erst beim zweiten Mal auf der Startseite verlassen */
 let backAt = 0;
