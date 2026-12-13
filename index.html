@@ -90,6 +90,10 @@ textarea{width:100%;min-height:90px;border:1px solid var(--line);border-radius:1
 details{margin-top:12px;background:var(--field);border-radius:14px;padding:12px 14px}
 summary{cursor:pointer;font-weight:700}
 footer{margin:30px 0 20px}
+.value{margin-top:12px;font-size:15px}
+.price{font-size:14px;color:var(--ok);font-weight:600}
+.price a{color:var(--main)}
+.cam .over button.warn{background:#d9a441;color:#000}
 body{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
 .page>.wrap{padding-bottom:20px}
 nav.bottom{position:fixed;left:0;right:0;bottom:0;z-index:6;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:var(--band);padding:6px 6px calc(6px + env(safe-area-inset-bottom));gap:6px}
@@ -170,6 +174,8 @@ body.deckon .deckbar{outline:2px solid var(--main)}
   <label class="check"><input type="checkbox" id="optAuto" checked> Eindeutige Karten automatisch eintragen</label>
   <label class="check"><input type="checkbox" id="optSound" checked> Ton und Vibration beim Eintragen</label>
   <label class="check"><input type="checkbox" id="optLive" checked> Anzeigen, was die App liest</label>
+  <label class="check"><input type="checkbox" id="optAutoLight" checked> Licht automatisch einschalten, wenn es zu dunkel ist</label>
+  <label class="check"><input type="checkbox" id="optPrice" checked> Cardmarket-Preis beim Eintragen abrufen (braucht Internet)</label>
 
 
   <section>
@@ -191,6 +197,8 @@ body.deckon .deckbar{outline:2px solid var(--main)}
       <div class="stat"><b id="sUnique">0</b><span>verschiedene</span></div>
       <div class="stat"><b id="sSets">0</b><span>Editionen</span></div>
     </div>
+    <div class="value"><b>Geschätzter Wert:</b> <span id="sValue">–</span></div>
+    <div class="row"><button id="btnPrices">Preise aktualisieren</button><span class="muted" id="priceMsg"></span></div>
     <div class="tabs2" id="viewTabs" role="group" aria-label="Ansicht"><button data-v="list" aria-pressed="true">Meine Karten</button><button data-v="set" aria-pressed="false">Edition prüfen</button></div>
     <div id="viewSet" hidden>
       <select id="setPick" aria-label="Edition wählen" style="margin-top:12px"></select>

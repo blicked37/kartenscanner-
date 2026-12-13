@@ -183,7 +183,7 @@ function addCard(h, opts = {}) {
   const lang = opts.lang || langPref();
   const variante = opts.variante || $('optVar').value;
   const name = (lang === 'Deutsch' && h.de) ? h.de : (h.en || h.de);
-  const c = { name, name_en: h.en, name_de: h.de, edition: h.edition, edition_en: h.edition_en, setcode: h.setcode, serie: h.serie, nummer: h.nummer, seltenheit: h.seltenheit, variante, sprache: lang };
+  const c = { uid: h.uid, name, name_en: h.en, name_de: h.de, edition: h.edition, edition_en: h.edition_en, setcode: h.setcode, serie: h.serie, nummer: h.nummer, seltenheit: h.seltenheit, variante, sprache: lang };
   const k = keyOf(c), C = coll(), old = C[k]?.anzahl || 0;
   C[k] = { ...c, anzahl: old + 1, geaendert: Date.now() };
   persist();
@@ -194,6 +194,14 @@ function addCard(h, opts = {}) {
   $('toast').hidden = false; $('btnUndo').disabled = false;
   if ($('optSound').checked) feedback();
   renderColl(); renderDecks();
+  if ($('optPrice').checked && navigator.onLine) {
+    const g0 = game, txt = $('toastTxt').textContent;
+    fetchPrice(g0, C[k]).then(pr => {
+      if (!pr) return; const C2 = coll(g0); if (!C2[k]) return;
+      Object.assign(C2[k], pr); persist(g0); if (g0 === game) { renderColl(); renderDecks(); }
+      if (pr.preis != null && $('toastTxt').textContent === txt) $('toastTxt').textContent = txt + ' · ' + eur(pr.preis);
+    });
+  }
 }
 $('btnUndo').addEventListener('click', () => {
   if (!lastAdd) return;
@@ -215,6 +223,55 @@ function feedback() {
     o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + .16);
   } catch {}
 }
+
+/* ================= Preise (Cardmarket über TCGdex bzw. Scryfall) ================= */
+const eur = v => v == null ? '–' : v.toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+function uidOf(g, c) {
+  if (c.uid) return c.uid;
+  const D = DB[g]; if (!D) return '';
+  if (g === 'mtg') return c.setcode && c.nummer ? c.setcode + ':' + c.nummer : '';
+  const hit = D.cards.find(x => (x.set.de || x.set.en) === c.edition && hitFromP(x).nummer === c.nummer);
+  return hit ? hit.set.id + ':' + hit.id : '';
+}
+async function getJSON(url) { const r = await fetch(url, { headers: { Accept: 'application/json' } }); if (!r.ok) throw new Error(r.status); return r.json(); }
+async function fetchPrice(g, c) {
+  try {
+    const uid = uidOf(g, c); if (!uid) return null;
+    const [a, b] = uid.split(':');
+    if (g === 'pkmn') {
+      let j; try { j = await getJSON('https://api.tcgdex.net/v2/' + (c.sprache === 'Englisch' ? 'en' : 'de') + '/cards/' + encodeURIComponent(a + '-' + b)); }
+      catch { j = await getJSON('https://api.tcgdex.net/v2/en/cards/' + encodeURIComponent(a + '-' + b)); }
+      const cm = j?.pricing?.cardmarket || {}, holo = /Holo/.test(c.variante || '');
+      const pick = (...ks) => { for (const key of ks) if (typeof cm[key] === 'number' && cm[key] > 0) return cm[key]; return null; };
+      const preis = holo ? pick('trend-holo', 'avg30-holo', 'avg-holo', 'trend', 'avg30') : pick('trend', 'avg30', 'avg', 'trend-holo', 'avg30-holo');
+      return { uid, preis, preis_datum: Date.now(), preis_link: 'https://www.cardmarket.com/de/Pokemon/Products/Search?searchString=' + encodeURIComponent(c.name_en || c.name) };
+    }
+    const j = await getJSON('https://api.scryfall.com/cards/' + encodeURIComponent(a.toLowerCase()) + '/' + encodeURIComponent(b));
+    const pr = j.prices || {}, num = v => (v == null ? null : parseFloat(v));
+    const preis = c.variante === 'Etched Foil' ? num(pr.eur_etched ?? pr.eur_foil) : c.variante === 'Foil' ? num(pr.eur_foil ?? pr.eur) : num(pr.eur ?? pr.eur_foil);
+    const link = j.purchase_uris?.cardmarket;
+    return { uid, preis, preis_datum: Date.now(), preis_link: link && /^https:\/\//.test(link) ? link : '' };
+  } catch { return null; }
+}
+let priceRun = false;
+$('btnPrices').addEventListener('click', async () => {
+  if (priceRun) { priceRun = false; return; }
+  if (!navigator.onLine) { $('priceMsg').textContent = 'Keine Internetverbindung.'; return; }
+  const g = game; await loadDB(g);
+  const C = coll(g), keys = Object.keys(C);
+  priceRun = true; $('btnPrices').textContent = 'Stopp';
+  let ok = 0;
+  for (let i = 0; i < keys.length && priceRun; i++) {
+    $('priceMsg').textContent = 'Lade Preise … ' + (i + 1) + ' von ' + keys.length;
+    const pr = await fetchPrice(g, C[keys[i]]);
+    if (pr) { Object.assign(C[keys[i]], pr); ok++; }
+    if (i % 10 === 9) { persist(g); renderColl(); }
+    await sleep(g === 'mtg' ? 110 : 60);
+  }
+  persist(g); renderColl(); renderDecks();
+  priceRun = false; $('btnPrices').textContent = 'Preise aktualisieren';
+  $('priceMsg').textContent = ok + ' Preise geladen (' + new Date().toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) + ').';
+});
 
 /* ================= Anzeige ================= */
 function msg(t, err) { $('msg').textContent = t; $('msg').style.color = err ? 'var(--hot)' : ''; }
@@ -265,12 +322,19 @@ function doFind() {
 }
 
 /* Sammlung anzeigen */
+function priceHTML(c) {
+  if (c.preis == null) return '';
+  const link = c.preis_link && /^https:\/\//.test(c.preis_link) ? ` · <a href="${esc(c.preis_link)}" target="_blank" rel="noopener">Cardmarket ↗</a>` : '';
+  return `<br><span class="price">${eur(c.preis)}${c.anzahl > 1 ? ' · zus. ' + eur(c.preis * c.anzahl) : ''}${link}</span>`;
+}
 const nrVal = s => { const m = String(s).match(/\d+/); return m ? +m[0] : 1e9; };
 function renderColl() {
   const C = coll(), all = Object.entries(C).map(([id, d]) => ({ id, ...d })), adeck = activeDeck();
   const groups = new Map();
   for (const c of all) { const g = c.edition || c.edition_en || 'Unbekannte Edition'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(c); }
-  const tot = all.reduce((s, c) => s + (+c.anzahl || 0), 0); $('navColl').textContent = tot ? '(' + tot + ')' : '';
+  const tot = all.reduce((s, c) => s + (+c.anzahl || 0), 0);
+  const val = all.reduce((s, c) => s + (c.preis != null ? c.preis * (+c.anzahl || 0) : 0), 0), priced = all.filter(c => c.preis != null).length;
+  $('sValue').textContent = priced ? eur(val) + ' (Cardmarket-Trend, ' + priced + ' von ' + all.length + ' Karten mit Preis)' : 'noch keine Preise geladen'; $('navColl').textContent = tot ? '(' + tot + ')' : '';
   $('sTotal').textContent = tot; $('sUnique').textContent = all.length; $('sSets').textContent = groups.size;
   const q = $('q').value.trim().toLowerCase(), so = $('sort').value;
   const match = c => !q || [c.name, c.name_en, c.name_de, c.edition, c.nummer, c.setcode].join(' ').toLowerCase().includes(q);
@@ -279,7 +343,7 @@ function renderColl() {
     const shown = cs.filter(match).sort(sorter); if (!shown.length) return '';
     return `<div class="set"><h3><span>${esc(g)}</span><small>${cs.length} verschiedene · ${cs.reduce((s, c) => s + (+c.anzahl || 0), 0)} Karten</small></h3>
       ${shown.map(c => `<div class="card" data-id="${esc(c.id)}"><span class="nr">${esc(c.nummer || '–')}</span>
-        <span><span class="nm">${esc(c.name)}</span><br><span class="muted">${esc([c.variante, c.sprache, c.seltenheit].filter(Boolean).join(' · '))}</span></span>
+        <span><span class="nm">${esc(c.name)}</span><br><span class="muted">${esc([c.variante, c.sprache, c.seltenheit].filter(Boolean).join(' · '))}</span>${priceHTML(c)}</span>
         <span class="step"><button data-a="-1" aria-label="eine weniger">−</button><output>${esc(c.anzahl)}</output><button data-a="1" aria-label="eine mehr">+</button><button class="del" data-a="del" aria-label="löschen">✕</button>${adeck ? '<button class="toDeck" data-a="deck" aria-label="ins Deck">→ Deck</button>' : ''}</span></div>`).join('')}</div>`;
   }).join('');
   if (!$('viewSet').hidden) renderSetView();
@@ -392,8 +456,9 @@ function renderDecks() {
   const act = $('optDeck').value, C = coll();
   $('decks').innerHTML = decks().map(d => {
     const cs = Object.entries(d.cards), n = cs.reduce((s, [, c]) => s + c.anzahl, 0);
+    const dv = cs.reduce((s, [k, c]) => s + ((C[k]?.preis ?? null) != null ? C[k].preis * c.anzahl : 0), 0);
     return `<div class="deck${d.id === act ? ' active' : ''}" data-d="${esc(d.id)}">
-      <h3><span>${esc(d.name)}${d.id === act ? '<span class="tag">wird befüllt</span>' : ''}</span><small>${n} Karten · ${cs.length} verschiedene</small></h3>
+      <h3><span>${esc(d.name)}${d.id === act ? '<span class="tag">wird befüllt</span>' : ''}</span><small>${n} Karten · ${cs.length} verschiedene${dv ? ' · ' + eur(dv) : ''}</small></h3>
       ${cs.sort((a, b) => String(a[1].name).localeCompare(String(b[1].name), 'de')).map(([k, c]) => `<div class="card" data-k="${esc(k)}"><span class="nr">${esc(c.anzahl)}×</span>
         <span><span class="nm">${esc(c.name)}</span><br><span class="muted">${esc([c.setcode, c.nummer].filter(Boolean).join(' '))}${C[k] ? '' : ' · nicht mehr in der Sammlung'}</span></span>
         <span class="step"><button data-x="-1" aria-label="eine weniger im Deck">−</button><button data-x="1" aria-label="eine mehr im Deck">+</button></span></div>`).join('') || '<p class="muted">Noch leer. Wähl oben bei „Eintragen in“ dieses Deck und scanne los, oder tipp in der Sammlung auf „→ Deck“.</p>'}
@@ -478,18 +543,47 @@ async function getOCR(g) {
   OCR[g] = Tesseract.createWorker(GAMES[g].ocrLangs, 1, { workerPath: base + 'worker.min.js', corePath: base + 'core/', langPath: base + 'lang', workerBlobURL: false, gzip: true });
   try { return await OCR[g]; } catch (e) { delete OCR[g]; throw e; }
 }
-function prep(canvas, mayInvert = true) {
+/* Bild für die Texterkennung aufbereiten.
+   mode 'stretch': Kontrast strecken (gut bei normalem Licht)
+   mode 'adaptive': lokale Schwelle (hilft bei Schatten, Spiegelung, wenig Licht) */
+function prep(canvas, mayInvert = true, mode = 'stretch') {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  const id = ctx.getImageData(0, 0, canvas.width, canvas.height), d = id.data, hist = new Uint32Array(256);
+  const W = canvas.width, H = canvas.height;
+  const id = ctx.getImageData(0, 0, W, H), d = id.data, hist = new Uint32Array(256), Y = new Uint8ClampedArray(W * H);
   let sum = 0;
-  for (let i = 0; i < d.length; i += 4) { const y = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000 | 0; d[i] = y; hist[y]++; sum += y; }
-  const n = d.length / 4, inv = mayInvert && sum / n < 110;
+  for (let i = 0, p = 0; i < d.length; i += 4, p++) { const y = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000 | 0; Y[p] = y; hist[y]++; sum += y; }
+  const n = W * H, mean = sum / n, inv = mayInvert && mean < 110;
+  canvas.mean = mean;
   let lo = 0, hi = 255, acc = 0;
   for (; lo < 255 && (acc += hist[lo]) < n * .02; lo++);
   acc = 0; for (; hi > 0 && (acc += hist[hi]) < n * .02; hi--);
-  if (hi - lo < 40) { lo = 0; hi = 255; }
+  if (hi - lo < 25) { lo = 0; hi = 255; }
   const k = 255 / Math.max(1, hi - lo);
-  for (let i = 0; i < d.length; i += 4) { let v = Math.max(0, Math.min(255, (d[i] - lo) * k)); if (inv) v = 255 - v; d[i] = d[i + 1] = d[i + 2] = v; }
+  for (let p = 0; p < n; p++) Y[p] = (Y[p] - lo) * k;
+  if (mode === 'adaptive') {
+    /* Rauschen glätten (3x3) */
+    const B = new Uint8ClampedArray(n);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      let t = 0, c = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const yy = y + dy, xx = x + dx; if (yy >= 0 && yy < H && xx >= 0 && xx < W) { t += Y[yy * W + xx]; c++; } }
+      B[y * W + x] = t / c;
+    }
+    Y.set(B);
+    /* lokaler Mittelwert über ein Integralbild */
+    const I = new Float64Array((W + 1) * (H + 1));
+    for (let y = 0; y < H; y++) { let row = 0; for (let x = 0; x < W; x++) { row += Y[y * W + x]; I[(y + 1) * (W + 1) + x + 1] = I[y * (W + 1) + x + 1] + row; } }
+    const r = Math.max(8, Math.round(Math.min(W, H) * .35));
+    for (let y = 0; y < H; y++) {
+      const y0 = Math.max(0, y - r), y1 = Math.min(H, y + r + 1);
+      for (let x = 0; x < W; x++) {
+        const x0 = Math.max(0, x - r), x1 = Math.min(W, x + r + 1);
+        const m = (I[y1 * (W + 1) + x1] - I[y0 * (W + 1) + x1] - I[y1 * (W + 1) + x0] + I[y0 * (W + 1) + x0]) / ((x1 - x0) * (y1 - y0));
+        const v = Y[y * W + x], dark = inv ? v > m + 18 : v < m - 18;
+        Y[y * W + x] = dark ? 0 : 255;
+      }
+    }
+  } else if (inv) for (let p = 0; p < n; p++) Y[p] = 255 - Y[p];
+  for (let i = 0, p = 0; i < d.length; i += 4, p++) d[i] = d[i + 1] = d[i + 2] = Y[p];
   ctx.putImageData(id, 0, 0);
   return canvas;
 }
@@ -500,14 +594,25 @@ function guideInVideo() {
   const ox = (cam.width - v.videoWidth * s) / 2, oy = (cam.height - v.videoHeight * s) / 2;
   return { x: (gr.left - cam.left - ox) / s, y: (gr.top - cam.top - oy) / s, w: gr.width / s, h: gr.height / s };
 }
-function grab(zone) {
+/* mehrere Kamerabilder mitteln: weniger Rauschen bei wenig Licht */
+let cycle = 0;
+async function grab(zone, frames = 3) {
   const v = $('video'), g = guideInVideo();
   const sx = g.x + zone[0] * g.w, sy = g.y + zone[1] * g.h, sw = zone[2] * g.w, sh = zone[3] * g.h;
   const c = document.createElement('canvas'), k = Math.max(1, Math.min(4, 1400 / sw));
   c.width = Math.round(sw * k); c.height = Math.round(sh * k);
   const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high';
-  x.drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
-  return prep(c, zone[4] !== 'title');
+  let accu = null;
+  for (let f = 0; f < frames; f++) {
+    if (f) await sleep(40);
+    x.drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    if (frames === 1) break;
+    const d = x.getImageData(0, 0, c.width, c.height).data;
+    if (!accu) accu = new Uint16Array(d.length);
+    for (let i = 0; i < d.length; i++) accu[i] += d[i];
+  }
+  if (accu) { const id = x.getImageData(0, 0, c.width, c.height); for (let i = 0; i < accu.length; i++) id.data[i] = accu[i] / frames; x.putImageData(id, 0, 0); }
+  return prep(c, zone[4] !== 'title', cycle % 2 ? 'adaptive' : 'stretch');
 }
 /* leere Liste setzt Tesseract NICHT zurück – darum alle erlaubten Zeichen ausdrücklich */
 const TEXT_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzÄÖÜäöüßÉéÈèÊêÀàÂâÇçÑñÓóÚúÍíÆæ0123456789 ,.\'’-:!?&/';
@@ -525,15 +630,16 @@ async function recognizeFrame() {
     await w.setParameters(z[4] === 'code'
       ? { tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/•· ', tessedit_pageseg_mode: '11' }
       : { tessedit_char_whitelist: TEXT_CHARS, tessedit_pageseg_mode: z[3] > .15 ? '6' : '7' });
-    const cv = grab(z);
+    const cv = await grab(z);
     const { data } = await w.recognize(cv);
     texts[z[4]] += '\n' + data.text;
-    shots.push({ cv, label: ZLABEL[z[4]], text: data.text.trim(), conf: Math.round(data.confidence || 0) });
+    shots.push({ cv, label: ZLABEL[z[4]] + (cycle % 2 ? ' (Schwellwert)' : ''), text: data.text.trim(), conf: Math.round(data.confidence || 0) });
   }
   if (g !== game) return null;
   const r = g === 'pkmn' ? pParse(texts.code) : mParse(texts.title, texts.code);
   if (g === 'pkmn' && !r.lang && r.sure) r.lang = langFromTitle(texts.title, r.sure);
   r.shots = shots;
+  r.dark = Math.min(...shots.map(x => x.cv.mean)) < 60;
   return r;
 }
 function showLive(r) {
@@ -555,7 +661,7 @@ function showLive(r) {
 }
 
 /* ================= Kamera + Scan-Schleife ================= */
-let lock = null, stream = null, scanning = false, paused = false, choosing = false, addedUid = null, torch = false, wake = null;
+let torchOK = false, darkCount = 0, lock = null, stream = null, scanning = false, paused = false, choosing = false, addedUid = null, torch = false, wake = null;
 let prevKey = '', same = 0, empty = 0;
 $('btnStart').addEventListener('click', startCam);
 async function startCam() {
@@ -566,7 +672,8 @@ async function startCam() {
   const v = $('video'); v.srcObject = stream; await v.play();
   $('startBox').hidden = true; $('over').hidden = false;
   const track = stream.getVideoTracks()[0], caps = track.getCapabilities?.() || {};
-  $('btnTorch').hidden = !caps.torch;
+  $('btnTorch').hidden = !caps.torch; torchOK = !!caps.torch; torch = false;
+  try { await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }, { exposureMode: 'continuous' }, { whiteBalanceMode: 'continuous' }] }); } catch {}
   try { wake = await navigator.wakeLock?.request('screen'); } catch {}
   status('Texterkennung wird geladen …');
   try { await loadDB(game); await getOCR(game); } catch { status('Texterkennung konnte nicht geladen werden.'); return; }
@@ -580,8 +687,13 @@ function stopCam() {
 }
 $('btnStop').addEventListener('click', stopCam);
 $('btnPause').addEventListener('click', () => { paused = !paused; $('btnPause').textContent = paused ? 'Weiter' : 'Pause'; status(paused ? 'Pausiert' : ''); });
-$('btnTorch').addEventListener('click', async () => { torch = !torch; try { await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch }] }); } catch {} });
+async function setTorch(on) { torch = on; $('btnTorch').textContent = on ? 'Licht aus' : 'Licht'; $('btnTorch').classList.remove('warn'); try { await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: on }] }); } catch {} }
+$('btnTorch').addEventListener('click', () => setTorch(!torch));
 try { $('optFast').checked = localStorage.getItem('kb_fast') === '1'; } catch {}
+for (const [id, key] of [['optAutoLight', 'kb_autolight'], ['optPrice', 'kb_price']]) {
+  try { const v = localStorage.getItem(key); if (v != null) $(id).checked = v === '1'; } catch {}
+  $(id).addEventListener('change', () => { try { localStorage.setItem(key, $(id).checked ? '1' : '0'); } catch {} });
+}
 $('optFast').addEventListener('change', () => { drawZones(); prevKey = ''; same = 0; try { localStorage.setItem('kb_fast', $('optFast').checked ? '1' : '0'); } catch {} });
 $('optLive').addEventListener('change', () => { if (!$('optLive').checked) $('live').hidden = true; });
 document.addEventListener('visibilitychange', () => { if (document.hidden && scanning) stopCam(); });
@@ -595,9 +707,13 @@ async function loop() {
     try { r = await recognizeFrame(); } catch { await sleep(500); continue; }
     if (!r || !scanning) continue;
     showLive(r);
+    if (r.dark) {
+      if (++darkCount >= 2 && torchOK && !torch && $('optAutoLight').checked) { setTorch(true); status('Zu dunkel – Licht eingeschaltet.'); }
+      else if (!torch) { status('Zu dunkel – mehr Licht oder „Licht“ antippen.'); $('btnTorch').classList.add('warn'); }
+    } else darkCount = 0;
     if (r.lang) lastLang = r.lang;
     const key = r.sure ? r.sure.uid : (r.list.length ? 'multi:' + r.list.slice(0, 3).map(h => h.uid).join(',') : '');
-    if (!key) { if (++empty >= 2) { addedUid = null; prevKey = ''; } same = 0; continue; }
+    if (!key) { cycle++; if (++empty >= 3) { addedUid = null; prevKey = ''; same = 0; } continue; }
     empty = 0; same = key === prevKey ? same + 1 : 1; prevKey = key;
     if (same < 2) { status('Erkannt? Kurz ruhig halten …'); continue; }
     if (r.sure) {
@@ -625,7 +741,7 @@ const LOCKZONE = [.04, .36, .92, .28, 'code'];
 async function lockStep() {
   const L = lock, w = await getOCR('mtg');
   await w.setParameters({ tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/•· ', tessedit_pageseg_mode: '11' });
-  const cv = grab(LOCKZONE);
+  const cv = await grab(LOCKZONE);
   const { data } = await w.recognize(cv);
   if (lock !== L || !scanning) return;
   const T = data.text.toUpperCase().replace(/[•·*.]/g, ' ');
@@ -643,7 +759,7 @@ async function lockStep() {
     if ($('optAuto').checked) { addCard(h); addedUid = h.uid; flash(); status('Eingetragen! Nächste Karte.'); }
     else { choosing = true; showHits([h], 'Gefunden – antippen zum Eintragen.'); $('hits').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
     prevKey = h.uid; same = 2;
-  } else status('Schritt 2 von 2: ' + (code ? 'Set ' + code + ' erkannt – Nummer noch nicht lesbar' : '„' + L.name.label + '“ – Set-Kürzel + Nummer in den Kasten halten'));
+  } else { cycle++; } if (m.length !== 1) status('Schritt 2 von 2: ' + (code ? 'Set ' + code + ' erkannt – Nummer noch nicht lesbar' : '„' + L.name.label + '“ – Set-Kürzel + Nummer in den Kasten halten'));
 }
 function resetScan(quiet) {
   lock = null; choosing = false; prevKey = ''; same = 0; empty = 0;
@@ -652,7 +768,7 @@ function resetScan(quiet) {
   if (!quiet) { msg(''); status(scanning ? 'Bereit – Karte in den Rahmen halten.' : ''); }
 }
 $('btnReset').addEventListener('click', () => resetScan());
-if (location.hash === '#debug') window.KSD = { grab, guideInVideo, getOCR, zones: () => G().zones };
+if (location.hash === '#debug') window.KSD = { grab, guideInVideo, getOCR, zones: () => activeZones(), setCycle: n => { cycle = n; } };
 function flash() { $('guide').classList.add('hit'); setTimeout(() => $('guide').classList.remove('hit'), 700); }
 
 /* ================= Reiter ================= */
@@ -692,7 +808,7 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '7 (13.12.2026)';
+const VERSION = '8 (13.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 if ('serviceWorker' in navigator) {
   const had = !!navigator.serviceWorker.controller;
