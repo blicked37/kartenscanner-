@@ -156,6 +156,18 @@ function coll(g = game) {
   return COLL[g];
 }
 function persist(g = game) { try { localStorage.setItem(GAMES[g].store, JSON.stringify(coll(g))); } catch { msg('Speichern auf dem Gerät ging nicht (Speicher voll?).', true); } }
+/* Decks: je Spiel eine Liste {id, name, cards:{key:{anzahl, name, setcode, nummer, name_en}}} */
+const DECKS = {};
+function decks(g = game) {
+  if (!DECKS[g]) { try { DECKS[g] = JSON.parse(localStorage.getItem('kb_decks_' + g) || '[]'); } catch { DECKS[g] = []; } }
+  return DECKS[g];
+}
+function persistDecks(g = game) { try { localStorage.setItem('kb_decks_' + g, JSON.stringify(decks(g))); } catch { msg('Speichern auf dem Gerät ging nicht.', true); } }
+const activeDeck = () => decks().find(d => d.id === $('optDeck').value) || null;
+function deckAdd(d, k, c, n = 1) {
+  const e = d.cards[k] || { anzahl: 0, name: c.name, name_en: c.name_en, setcode: c.setcode, nummer: c.nummer, edition: c.edition };
+  e.anzahl += n; d.cards[k] = e;
+}
 let lastAdd = null;
 function addCard(h, opts = {}) {
   const lang = opts.lang || $('optLang').value;
@@ -165,18 +177,23 @@ function addCard(h, opts = {}) {
   const k = keyOf(c), C = coll(), old = C[k]?.anzahl || 0;
   C[k] = { ...c, anzahl: old + 1, geaendert: Date.now() };
   persist();
-  lastAdd = { g: game, k, old };
-  $('toastTxt').textContent = '✓ ' + name + ' (' + (h.setcode ? h.setcode + ' ' : '') + h.nummer + ')' + (old ? ' – jetzt ' + (old + 1) + '×' : ' eingetragen');
+  const d = activeDeck();
+  if (d) { deckAdd(d, k, c); persistDecks(); }
+  lastAdd = { g: game, k, old, deck: d?.id || null };
+  $('toastTxt').textContent = '✓ ' + name + ' (' + (h.setcode ? h.setcode + ' ' : '') + h.nummer + ')' + (old ? ' – jetzt ' + (old + 1) + '×' : ' eingetragen') + (d ? ' · auch in „' + d.name + '“' : '');
   $('toast').hidden = false; $('btnUndo').disabled = false;
   if ($('optSound').checked) feedback();
-  renderColl();
+  renderColl(); renderDecks();
 }
 $('btnUndo').addEventListener('click', () => {
   if (!lastAdd) return;
   const C = coll(lastAdd.g);
   if (lastAdd.old) C[lastAdd.k].anzahl = lastAdd.old; else delete C[lastAdd.k];
-  persist(lastAdd.g); lastAdd = null;
-  $('toastTxt').textContent = 'Rückgängig gemacht.'; $('btnUndo').disabled = true; renderColl();
+  persist(lastAdd.g);
+  const d = decks(lastAdd.g).find(x => x.id === lastAdd.deck);
+  if (d && d.cards[lastAdd.k]) { if (--d.cards[lastAdd.k].anzahl < 1) delete d.cards[lastAdd.k]; persistDecks(lastAdd.g); }
+  lastAdd = null;
+  $('toastTxt').textContent = 'Rückgängig gemacht.'; $('btnUndo').disabled = true; renderColl(); renderDecks();
 });
 let actx;
 function feedback() {
@@ -240,7 +257,7 @@ function doFind() {
 /* Sammlung anzeigen */
 const nrVal = s => { const m = String(s).match(/\d+/); return m ? +m[0] : 1e9; };
 function renderColl() {
-  const C = coll(), all = Object.entries(C).map(([id, d]) => ({ id, ...d }));
+  const C = coll(), all = Object.entries(C).map(([id, d]) => ({ id, ...d })), adeck = activeDeck();
   const groups = new Map();
   for (const c of all) { const g = c.edition || c.edition_en || 'Unbekannte Edition'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(c); }
   $('sTotal').textContent = all.reduce((s, c) => s + (+c.anzahl || 0), 0); $('sUnique').textContent = all.length; $('sSets').textContent = groups.size;
@@ -252,8 +269,9 @@ function renderColl() {
     return `<div class="set"><h3><span>${esc(g)}</span><small>${cs.length} verschiedene · ${cs.reduce((s, c) => s + (+c.anzahl || 0), 0)} Karten</small></h3>
       ${shown.map(c => `<div class="card" data-id="${esc(c.id)}"><span class="nr">${esc(c.nummer || '–')}</span>
         <span><span class="nm">${esc(c.name)}</span><br><span class="muted">${esc([c.variante, c.sprache, c.seltenheit].filter(Boolean).join(' · '))}</span></span>
-        <span class="step"><button data-a="-1" aria-label="eine weniger">−</button><output>${esc(c.anzahl)}</output><button data-a="1" aria-label="eine mehr">+</button><button class="del" data-a="del" aria-label="löschen">✕</button></span></div>`).join('')}</div>`;
+        <span class="step"><button data-a="-1" aria-label="eine weniger">−</button><output>${esc(c.anzahl)}</output><button data-a="1" aria-label="eine mehr">+</button><button class="del" data-a="del" aria-label="löschen">✕</button>${adeck ? '<button class="toDeck" data-a="deck" aria-label="ins Deck">→ Deck</button>' : ''}</span></div>`).join('')}</div>`;
   }).join('');
+  if (!$('viewSet').hidden) renderSetView();
   $('list').innerHTML = html || `<p class="muted">${all.length ? 'Nichts gefunden.' : 'Noch keine Karten. Kamera starten und die erste Karte in den Rahmen halten.'}</p>`;
 }
 $('q').addEventListener('input', renderColl);
@@ -261,6 +279,7 @@ $('sort').addEventListener('change', renderColl);
 $('list').addEventListener('click', e => {
   const b = e.target.closest('button[data-a]'); if (!b) return;
   const id = b.closest('.card').dataset.id, C = coll(); if (!C[id]) return;
+  if (b.dataset.a === 'deck') { const d = activeDeck(); if (d) { deckAdd(d, id, C[id]); persistDecks(); if (C[id].anzahl < deckNeed(id)) { C[id].anzahl = deckNeed(id); persist(); renderColl(); } renderDecks(); b.textContent = '✓'; setTimeout(() => b.textContent = '→ Deck', 900); } return; }
   if (b.dataset.a === 'del') {
     if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = 'Löschen?'; setTimeout(() => { b.classList.remove('sure'); b.textContent = '✕'; }, 3000); return; }
     delete C[id];
@@ -272,9 +291,116 @@ $('list').addEventListener('click', e => {
   persist(); renderColl();
 });
 
+/* Edition prüfen: alle Karten einer Edition, vorhandene und fehlende */
+function setsOf(g = game) {
+  const D = DB[g]; if (!D) return [];
+  return g === 'pkmn' ? D.sets.map(st => ({ id: st.id, label: st.de || st.en, code: st.code || '', date: st.date || '', n: st.n }))
+    : D.sets.map(st => ({ id: st.code, label: st.de || st.en, code: st.code, date: st.date || '' }));
+}
+function fillSetPick() {
+  const all = setsOf(), C = Object.values(coll()), keep = $('setPick').value;
+  const owned = new Set(C.map(c => (c.setcode || '') + '|' + (c.edition || '')));
+  const mine = all.filter(st => owned.has(st.code + '|' + st.label) || C.some(c => c.setcode && c.setcode === st.code && game === 'mtg') || C.some(c => c.edition === st.label));
+  const rest = all.filter(st => !mine.includes(st)).sort((a, b) => b.date.localeCompare(a.date));
+  const opt = st => `<option value="${esc(st.id)}">${esc(st.label)}${st.code ? ' (' + esc(st.code) + ')' : ''}${st.date ? ' · ' + esc(st.date.slice(0, 4)) : ''}</option>`;
+  $('setPick').innerHTML = (mine.length ? '<optgroup label="Aus meiner Sammlung">' + mine.sort((a, b) => a.label.localeCompare(b.label, 'de')).map(opt).join('') + '</optgroup>' : '') + '<optgroup label="Alle Editionen">' + rest.map(opt).join('') + '</optgroup>';
+  if (keep && all.some(st => st.id === keep)) $('setPick').value = keep;
+}
+function renderSetView() {
+  const D = DB[game], id = $('setPick').value; if (!D || !id) { $('setView').innerHTML = ''; return; }
+  const hits = game === 'pkmn' ? D.cards.filter(c => c.set.id === id).map(hitFromP) : (D.bySet.get(id) || []).map(hitFromM);
+  hits.sort((a, b) => nrVal(a.nummer) - nrVal(b.nummer) || String(a.nummer).localeCompare(String(b.nummer)));
+  const have = new Map();
+  for (const c of Object.values(coll())) {
+    const k = (game === 'mtg' ? c.setcode : c.edition) + '|' + c.nummer;
+    have.set(k, (have.get(k) || 0) + (+c.anzahl || 0));
+  }
+  const onlyMiss = $('onlyMissing').checked, lang = $('optLang').value;
+  let got = 0;
+  const rows = hits.map((h, i) => {
+    const n = have.get((game === 'mtg' ? h.setcode : h.edition) + '|' + h.nummer) || 0; if (n) got++;
+    if (onlyMiss && n) return '';
+    const name = (lang === 'Deutsch' && h.de) ? h.de : (h.en || h.de);
+    return `<div class="card${n ? '' : ' miss'}"><span class="nr">${esc(h.nummer)}</span><span><span class="nm">${esc(name)}</span><br><span class="muted">${esc(h.seltenheit)}</span></span>
+      <span>${n ? `<b class="own">${n}×</b>` : `<button class="toDeck" data-s="${i}">+ habe ich</button>`}</span></div>`;
+  }).join('');
+  setHits = hits;
+  const pct = hits.length ? Math.round(got / hits.length * 100) : 0;
+  $('setView').innerHTML = `<div class="prog2"><div><b>${got} von ${hits.length}</b> Karten dieser Edition · ${pct} %</div><div class="pbar"><i style="width:${pct}%"></i></div></div>` + (rows || '<p class="muted">Alle Karten dieser Edition vorhanden. 🎉</p>');
+}
+let setHits = [];
+$('setView').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (b) { addCard(setHits[+b.dataset.s]); renderSetView(); } });
+$('setPick').addEventListener('change', renderSetView);
+$('onlyMissing').addEventListener('change', renderSetView);
+for (const b of document.querySelectorAll('#viewTabs button')) b.addEventListener('click', () => setView(b.dataset.v));
+function setView(v) {
+  for (const b of document.querySelectorAll('#viewTabs button')) b.setAttribute('aria-pressed', b.dataset.v === v);
+  $('viewList').hidden = v !== 'list'; $('viewSet').hidden = v !== 'set';
+  if (v === 'set') { fillSetPick(); renderSetView(); }
+}
+
+/* Decks anzeigen */
+function fillDeckPick(keep) {
+  const v = keep ?? $('optDeck').value;
+  $('optDeck').innerHTML = '<option value="">nur Sammlung</option>' + decks().map(d => `<option value="${esc(d.id)}">Deck: ${esc(d.name)}</option>`).join('');
+  $('optDeck').value = decks().some(d => d.id === v) ? v : '';
+}
+$('optDeck').addEventListener('change', () => { renderDecks(); renderColl(); try { localStorage.setItem('kb_deck_' + game, $('optDeck').value); } catch {} });
+$('btnNewDeck').addEventListener('click', () => {
+  const name = $('newDeck').value.trim(); if (!name) { $('newDeck').focus(); return; }
+  const d = { id: 'd' + Date.now().toString(36), name, cards: {} };
+  decks().push(d); persistDecks(); $('newDeck').value = '';
+  fillDeckPick(d.id); try { localStorage.setItem('kb_deck_' + game, d.id); } catch {}
+  renderDecks(); renderColl();
+});
+function deckText(d) {
+  return Object.values(d.cards).sort((a, b) => String(a.name).localeCompare(String(b.name), 'de'))
+    .map(c => game === 'mtg' ? `${c.anzahl} ${c.name_en || c.name} (${c.setcode}) ${c.nummer}` : `${c.anzahl} ${c.name} ${c.setcode || ''} ${c.nummer}`.replace(/\s+/g, ' ')).join('\n');
+}
+function renderDecks() {
+  const act = $('optDeck').value, C = coll();
+  $('decks').innerHTML = decks().map(d => {
+    const cs = Object.entries(d.cards), n = cs.reduce((s, [, c]) => s + c.anzahl, 0);
+    return `<div class="deck${d.id === act ? ' active' : ''}" data-d="${esc(d.id)}">
+      <h3><span>${esc(d.name)}${d.id === act ? '<span class="tag">wird befüllt</span>' : ''}</span><small>${n} Karten · ${cs.length} verschiedene</small></h3>
+      ${cs.sort((a, b) => String(a[1].name).localeCompare(String(b[1].name), 'de')).map(([k, c]) => `<div class="card" data-k="${esc(k)}"><span class="nr">${esc(c.anzahl)}×</span>
+        <span><span class="nm">${esc(c.name)}</span><br><span class="muted">${esc([c.setcode, c.nummer].filter(Boolean).join(' '))}${C[k] ? '' : ' · nicht mehr in der Sammlung'}</span></span>
+        <span class="step"><button data-x="-1" aria-label="eine weniger im Deck">−</button><button data-x="1" aria-label="eine mehr im Deck">+</button></span></div>`).join('') || '<p class="muted">Noch leer. Wähl oben bei „Eintragen in“ dieses Deck und scanne los, oder tipp in der Sammlung auf „→ Deck“.</p>'}
+      <div class="row">${d.id === act ? '' : '<button data-x="use">Dieses Deck befüllen</button>'}<button data-x="copy">Deckliste kopieren</button><button data-x="ren">Umbenennen</button><button class="del" data-x="del">Deck löschen</button></div>
+    </div>`;
+  }).join('') || '<p class="muted">Noch keine Decks.</p>';
+}
+$('decks').addEventListener('click', async e => {
+  const b = e.target.closest('button[data-x]'); if (!b) return;
+  const box = b.closest('.deck'), d = decks().find(x => x.id === box.dataset.d); if (!d) return;
+  const x = b.dataset.x, row = b.closest('.card');
+  if (row) {
+    const k = row.dataset.k, c = d.cards[k]; if (!c) return;
+    if (x === '1') {
+      c.anzahl++;
+      const C = coll(); if (C[k]) { C[k].anzahl = Math.max(C[k].anzahl, deckNeed(k)); persist(); renderColl(); }
+    } else if (--c.anzahl < 1) delete d.cards[k];
+    persistDecks(); renderDecks(); return;
+  }
+  if (x === 'use') { $('optDeck').value = d.id; $('optDeck').dispatchEvent(new Event('change')); $('cam').scrollIntoView({ behavior: 'smooth' }); }
+  if (x === 'copy') { try { await navigator.clipboard.writeText(deckText(d)); b.textContent = 'Kopiert ✓'; } catch { b.textContent = 'Kopieren blockiert'; } setTimeout(() => b.textContent = 'Deckliste kopieren', 1500); }
+  if (x === 'ren') {
+    const inp = document.createElement('input'); inp.value = d.name; inp.setAttribute('aria-label', 'Neuer Deckname');
+    const h = box.querySelector('h3 span'); h.replaceWith(inp); inp.focus(); inp.select();
+    const done = () => { const v = inp.value.trim(); if (v) d.name = v; persistDecks(); fillDeckPick(); renderDecks(); };
+    inp.addEventListener('keydown', ev => { if (ev.key === 'Enter') done(); }); inp.addEventListener('blur', done, { once: true });
+  }
+  if (x === 'del') {
+    if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = 'Wirklich löschen? (Sammlung bleibt)'; setTimeout(() => { b.classList.remove('sure'); b.textContent = 'Deck löschen'; }, 4000); return; }
+    DECKS[game] = decks().filter(y => y !== d); persistDecks(); fillDeckPick(); renderDecks(); renderColl();
+  }
+});
+/* wie viele Exemplare einer Karte stecken mindestens in einem Deck */
+function deckNeed(k) { return Math.max(0, ...decks().map(d => d.cards[k]?.anzahl || 0)); }
+
 /* Sichern / Laden / Tabelle */
 $('btnExport').addEventListener('click', () => {
-  const data = { app: 'kartenscanner', version: 1, datum: new Date().toISOString(), pkmn: coll('pkmn'), mtg: coll('mtg') };
+  const data = { app: 'kartenscanner', version: 2, datum: new Date().toISOString(), pkmn: coll('pkmn'), mtg: coll('mtg'), decks: { pkmn: decks('pkmn'), mtg: decks('mtg') } };
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
   a.download = 'kartensammlung-' + new Date().toLocaleDateString('sv') + '.json';
@@ -286,7 +412,8 @@ $('fileImport').addEventListener('change', async e => {
   try {
     const d = JSON.parse(await f.text()); let n = 0;
     for (const g of ['pkmn', 'mtg']) for (const [k, c] of Object.entries(d[g] || {})) { const C = coll(g); if (!C[k] || (C[k].anzahl || 0) < (c.anzahl || 0)) { C[k] = c; n++; } persist(g); }
-    $('ioMsg').textContent = n + ' Einträge übernommen.'; renderColl();
+    for (const g of ['pkmn', 'mtg']) for (const dk of d.decks?.[g] || []) { if (!decks(g).some(x => x.id === dk.id)) { decks(g).push(dk); n++; } persistDecks(g); }
+    $('ioMsg').textContent = n + ' Einträge übernommen.'; fillDeckPick(); renderDecks(); renderColl();
   } catch { $('ioMsg').textContent = 'Die Datei konnte nicht gelesen werden.'; }
   e.target.value = '';
 });
@@ -456,13 +583,14 @@ function fillOpts() {
 async function setGame(g) {
   game = g; document.body.dataset.game = g;
   for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-pressed', b.dataset.game === g);
-  fillOpts(); drawZones(); showHits([]); choosing = false; addedUid = null; prevKey = ''; $('found').innerHTML = ''; $('find').value = '';
+  fillOpts(); let dk = ''; try { dk = localStorage.getItem('kb_deck_' + g) || ''; } catch {} fillDeckPick(dk); renderDecks(); drawZones(); showHits([]); choosing = false; addedUid = null; prevKey = ''; $('found').innerHTML = ''; $('find').value = '';
   $('find').disabled = true; $('dbInfo').textContent = 'Datenbank wird geladen …';
   renderColl();
   try {
     const D = await loadDB(g); if (g !== game) return;
     $('find').disabled = false;
     $('dbInfo').textContent = 'Datenbank: ' + D.count.toLocaleString('de-DE') + (g === 'mtg' ? ' Drucke' : ' Karten') + ' aus ' + D.sets.length + ' Editionen.';
+    if (!$('viewSet').hidden) { fillSetPick(); renderSetView(); }
     if (scanning) { status('Texterkennung wird geladen …'); await getOCR(g); }
   } catch { $('dbInfo').textContent = 'Datenbank konnte nicht geladen werden.'; }
   try { localStorage.setItem('kb_game', g); } catch {}
