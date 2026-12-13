@@ -656,7 +656,8 @@ async function loadOracle() {
     ORA = { fmt: j.fmt, byEn: null, list: j.o.map((o, i) => ({ i, en: N[i].en, de: N[i].de, cost: o[0], cmc: o[1], col: o[2], id: o[3], tEn: o[4], tDe: o[5], xEn: o[6], xDe: o[7], pt: o[8], leg: o[9], img: o[10] || '', imgDe: o[11] || '',
       nameHay: norm(N[i].en) + ' ' + norm(N[i].de), hay: (o[6] + ' ' + o[7]).toLowerCase() })).filter(c => c.tEn && !NOT_PLAYABLE.test(c.tEn)) };
     ORA.byEn = new Map(ORA.list.map(c => [c.en, c]));
-    $('bFmt').innerHTML = '<option value="">alle</option>' + ORA.fmt.map((f, b) => `<option value="${b}">${FMT_DE[f] || f}</option>`).join('');
+    $('bFmts').innerHTML = ORA.fmt.map((f, b) => `<button data-f="${b}" aria-pressed="false">${FMT_DE[f] || f}</button>`).join('');
+    for (const btn of $('bFmts').querySelectorAll('button')) btn.addEventListener('click', () => { btn.setAttribute('aria-pressed', btn.getAttribute('aria-pressed') !== 'true'); bOpen = 20; runBuild(); });
     return ORA;
   })();
   try { return await oraLoading; } catch (e) { oraLoading = null; throw e; }
@@ -688,11 +689,12 @@ const selM = () => [...document.querySelectorAll('#bCmc [aria-pressed=true]')].m
 for (const b of document.querySelectorAll('#bColors button, #bCmc button')) b.addEventListener('click', () => { b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'); bOpen = 20; runBuild(); });
 let bt;
 for (const id of ['bName', 'bText', 'bSub']) $(id).addEventListener('input', () => { clearTimeout(bt); bt = setTimeout(() => { bOpen = 20; runBuild(); }, 250); });
-for (const id of ['bType', 'bCMode', 'bFmt', 'bSort', 'bOwned', 'bFit']) $(id).addEventListener('change', () => { bOpen = 20; runBuild(); });
+for (const id of ['bType', 'bCMode', 'bSort', 'bOwned', 'bFit']) $(id).addEventListener('change', () => { bOpen = 20; runBuild(); });
 $('bReset2').addEventListener('click', () => $('bReset').click());
 $('bReset').addEventListener('click', () => {
   $('zoom').hidden = true; document.body.style.overflow = '';
-  $('bName').value = ''; $('bText').value = ''; $('bSub').value = ''; $('bType').value = ''; $('bFmt').value = ''; $('bOwned').checked = false; $('bCMode').value = 'any';
+  $('bName').value = ''; $('bText').value = ''; $('bSub').value = ''; $('bType').value = '';
+  for (const b of document.querySelectorAll('#bFmts button')) b.setAttribute('aria-pressed', 'false'); $('bOwned').checked = false; $('bCMode').value = 'any';
   for (const b of document.querySelectorAll('#bColors button, #bCmc button')) b.setAttribute('aria-pressed', 'false');
   bOpen = 20; runBuild();
 });
@@ -702,7 +704,7 @@ function runBuild() {
   const words = $('bText').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const nameQ = $('bName').value.trim().split(/\s+/).map(norm).filter(Boolean);
   const sub = $('bSub').value.trim().toLowerCase(), type = $('bType').value, cols = selC(), mode = $('bCMode').value, cm = selM();
-  const fmt = $('bFmt').value, owned = $('bOwned').checked;
+  const fmtMask = [...document.querySelectorAll('#bFmts [aria-pressed=true]')].reduce((m, b) => m | (1 << +b.dataset.f), 0), owned = $('bOwned').checked;
   const own = owned ? new Set(Object.values(coll('mtg')).map(c => c.name_en)) : null;
   const typeParts = type ? type.split(' ') : [];
   const bd = decks().find(x => x.id === $('bDeck').value), fitId = $('bFit').checked && bd?.format === 'commander' ? deckIdentity(bd) : null;
@@ -712,7 +714,7 @@ function runBuild() {
     if (typeParts.length && !typeParts.every(t => c.tEn.includes(t))) return false;
     if (sub && !(c.tEn.toLowerCase().includes(sub) || c.tDe.toLowerCase().includes(sub))) return false;
     if (cm.length && !cm.some(v => v === 7 ? c.cmc >= 7 : Math.floor(c.cmc) === v)) return false;
-    if (fmt !== '' && !(c.leg & (1 << +fmt))) return false;
+    if (fmtMask && !(c.leg & fmtMask)) return false;
     if (own && !own.has(c.en)) return false;
     if (fitId && ![...c.id].every(x => fitId.has(x))) return false;
     if (cols.length) {
@@ -918,12 +920,38 @@ function setupZoom(track, caps) {
   r.min = hwZoom ? hwZoom.min : 1; r.max = hwZoom ? hwZoom.max : 3; r.step = hwZoom ? hwZoom.step : 0.1;
   let saved = 1; try { saved = parseFloat(localStorage.getItem('kb_zoom')) || 1; } catch {}
   r.value = Math.min(Math.max(saved, +r.min), +r.max);
-  $('zoomBar').hidden = false; applyZoom();
+  $('zoomBar').hidden = false; $('zoomHint').hidden = false;
+  $('zoomHint').textContent = hwZoom ? 'Kamera-Zoom · auch mit zwei Fingern im Kamerabild zoomen' : 'Digital-Zoom · auch mit zwei Fingern im Kamerabild zoomen';
+  applyZoom();
 }
+function stepZoom(dir) {
+  const r = $('zoomR'), st = Math.max(+r.step || .1, (r.max - r.min) / 20);
+  r.value = Math.min(+r.max, Math.max(+r.min, +r.value + dir * st)); applyZoom();
+}
+$('zoomMinus').addEventListener('click', () => stepZoom(-1));
+$('zoomPlus').addEventListener('click', () => stepZoom(1));
+/* Zwei-Finger-Zoom im Kamerabild */
+let pinch = null;
+const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+$('cam').addEventListener('touchstart', e => { if (e.touches.length === 2 && !$('zoomBar').hidden) pinch = { d: dist(e.touches), z: +$('zoomR').value }; }, { passive: true });
+$('cam').addEventListener('touchmove', e => {
+  if (!pinch || e.touches.length !== 2) return;
+  e.preventDefault();
+  const r = $('zoomR'); r.value = Math.min(+r.max, Math.max(+r.min, pinch.z * dist(e.touches) / pinch.d)); applyZoom();
+}, { passive: false });
+$('cam').addEventListener('touchend', e => { if (e.touches.length < 2) pinch = null; });
 async function applyZoom() {
   const z = +$('zoomR').value;
   $('zoomV').textContent = z.toFixed(1).replace('.', ',') + '×';
-  if (hwZoom) { digiZoom = 1; $('video').style.transform = ''; try { await hwZoom.track.applyConstraints({ advanced: [{ zoom: z }] }); } catch {} }
+  if (hwZoom) {
+    digiZoom = 1; $('video').style.transform = '';
+    try { await hwZoom.track.applyConstraints({ advanced: [{ zoom: z }] }); }
+    catch {
+      /* Kamera-Zoom geht doch nicht: auf digital umschalten */
+      hwZoom = null; const r = $('zoomR'); r.min = 1; r.max = 3; r.step = .1; r.value = Math.min(3, Math.max(1, z));
+      $('zoomHint').textContent = 'Digital-Zoom · auch mit zwei Fingern im Kamerabild zoomen'; return applyZoom();
+    }
+  }
   else { digiZoom = z; $('video').style.transform = z > 1 ? `scale(${z})` : ''; }
   prevKey = ''; same = 0;
   try { localStorage.setItem('kb_zoom', String(z)); } catch {}
@@ -1024,7 +1052,7 @@ async function startCam() {
   scanning = true; paused = false; loop();
 }
 function stopCam() {
-  $('zoomBar').hidden = true; $('video').style.transform = ''; digiZoom = 1;
+  $('zoomBar').hidden = true; $('zoomHint').hidden = true; $('video').style.transform = ''; digiZoom = 1;
   $('live').hidden = true;
   scanning = false; stream?.getTracks().forEach(t => t.stop()); stream = null;
   $('startBox').hidden = false; $('over').hidden = true; status('');
@@ -1157,7 +1185,7 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '16 (13.12.2026)';
+const VERSION = '17 (13.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 /* Zurück-Wischen: erst Großansicht schließen, dann Reiter zurück, App erst beim zweiten Mal auf der Startseite verlassen */
 let backAt = 0;
