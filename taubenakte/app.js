@@ -6,7 +6,7 @@ const today = () => new Date().toLocaleDateString('sv');
 const nowTime = () => new Date().toTimeString().slice(0, 5);
 const fmtD = d => d ? new Date(d + 'T12:00').toLocaleDateString('de-DE') : '';
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const VERSION = '1 (13.12.2026)';
+const VERSION = '2 (13.12.2026)';
 
 const STATUS = { pflege: 'In Pflege', ausgewildert: 'Ausgewildert', vermittelt: 'Vermittelt', weitergegeben: 'Weitergegeben', verstorben: 'Verstorben' };
 const FINDINGS = ['Fäden/Schnüre am Fuß', 'Fußverletzung', 'Flügelverletzung', 'Knochenbruch', 'Kollision/Anprall', 'Katze/Greifvogel', 'Paramyxo (PMV)', 'Trichomonaden (Gelber Knopf)', 'Kokzidien', 'Würmer', 'Salmonellen', 'Unterernährt/geschwächt', 'Nestling/Jungvogel', 'Augenproblem', 'Milben/Gefieder', 'Vergiftungsverdacht'];
@@ -60,12 +60,13 @@ let cur = 'heute', openId = null;
 function show(pg, fromHistory) {
   if (!fromHistory && pg !== cur) try { history.pushState({ pg, id: openId }, ''); } catch {}
   cur = pg;
-  for (const id of ['heute', 'akten', 'akte', 'daten']) $('pg-' + id).hidden = id !== pg;
+  for (const id of ['heute', 'akten', 'akte', 'vorlagen', 'daten']) $('pg-' + id).hidden = id !== pg;
   for (const b of document.querySelectorAll('nav.bottom button')) b.setAttribute('aria-pressed', b.dataset.pg === pg || (pg === 'akte' && b.dataset.pg === 'akten'));
   $('backBtn').hidden = pg !== 'akte';
   if (pg === 'heute') renderHeute();
   if (pg === 'akten') renderList();
   if (pg === 'daten') renderDaten();
+  if (pg === 'vorlagen') renderVorlagen();
   window.scrollTo(0, 0);
 }
 for (const b of document.querySelectorAll('nav.bottom button')) b.addEventListener('click', () => b.dataset.pg === 'neu' ? newCase() : show(b.dataset.pg));
@@ -154,7 +155,7 @@ async function openCase(id, fromHistory) {
   const c = CASES.find(x => x.id === id); if (!c) return show('akten');
   if (!fromHistory) try { history.pushState({ pg: 'akte', id }, ''); } catch {}
   cur = 'akte';
-  for (const p of ['heute', 'akten', 'akte', 'daten']) $('pg-' + p).hidden = p !== 'akte';
+  for (const p of ['heute', 'akten', 'akte', 'vorlagen', 'daten']) $('pg-' + p).hidden = p !== 'akte';
   for (const b of document.querySelectorAll('nav.bottom button')) b.setAttribute('aria-pressed', b.dataset.pg === 'akten');
   $('backBtn').hidden = false;
   await renderCase(c);
@@ -198,6 +199,8 @@ async function renderCase(c) {
   </div>${c.finder?.phone ? `<p class="muted">Anrufen: <a href="tel:${esc(c.finder.phone.replace(/[^\d+]/g, ''))}">${esc(c.finder.phone)}</a></p>` : ''}</div>
 
   <div class="box"><h3>Befund bei Aufnahme</h3>
+    <div class="row" style="margin:0 0 12px"><select id="dPreset" style="flex:1 1 14em"><option value="">Behandlungsplan nach Krankheit …</option>${P.diseases.slice().sort((a, b) => a.name.localeCompare(b.name, 'de')).map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('')}</select><button class="acc" id="dApply">Übernehmen</button></div>
+    <div id="dInfo" class="medinfo" hidden></div>
     <div class="chips" id="chips">${FINDINGS.map(f => `<label><input type="checkbox" value="${esc(f)}" ${(c.findings || []).includes(f) ? 'checked' : ''}>${esc(f)}</label>`).join('')}</div>
     <div class="grid2" style="margin-top:10px">${area('findingsText', 'Befund ausführlich', ' class="wide"')}
       ${inp('vet.name', 'Tierarzt / Praxis')}${inp('vet.date', 'Tierarzttermin', 'date')}
@@ -206,6 +209,8 @@ async function renderCase(c) {
   <div class="box"><h3>Medikamente & Behandlung</h3>
     <div class="list">${(c.meds || []).map(m => medHTML(m)).join('') || '<p class="muted">Noch keine Medikamente eingetragen.</p>'}</div>
     <details style="margin-top:10px"><summary style="cursor:pointer;font-weight:700">+ Medikament / Behandlung hinzufügen</summary>
+      <label style="margin-top:10px">Aus Vorlage übernehmen<select id="mPreset"><option value="">– eigene Eingabe –</option>${P.meds.slice().sort((a, b) => a.name.localeCompare(b.name, 'de')).map(m => `<option value="${esc(m.id)}">${esc(m.name)}${m.rx ? ' (Rx)' : ''}</option>`).join('')}</select></label>
+      <div id="mInfo" class="medinfo" hidden></div>
       <div class="grid2" style="margin-top:10px">
         <label>Medikament / Behandlung<input id="mName" placeholder="z. B. Baytril, Wundsalbe, Augentropfen"></label>
         <label>Dosis / Menge<input id="mDose" placeholder="z. B. 0,1 ml oral"></label>
@@ -242,7 +247,8 @@ async function renderCase(c) {
 function medHTML(m) {
   const d = today(), act = medActive(m, d), times = m.times?.length ? m.times : ['–'];
   const total = Object.keys(m.given || {}).length;
-  return `<div class="li" style="display:block"><div style="display:flex;justify-content:space-between;gap:8px"><span><b>${esc(m.name)}</b> ${esc(m.dose || '')}<br>
+  return `<div class="li" style="display:block"><div style="display:flex;justify-content:space-between;gap:8px"><span><b>${esc(m.name)}</b>${m.rx ? ' <span class="badge rx">Rx</span>' : ''}<br>
+    <input data-mdose="${esc(m.id)}" value="${esc(m.dose || '')}" placeholder="Dosis eintragen (nach Tierarzt)" style="min-height:36px;margin:4px 0;max-width:22em${m.dose ? '' : ';border-color:var(--hot)'}" aria-label="Dosis"><br>
     <small>${esc(m.start ? 'ab ' + fmtD(m.start) : '')}${m.end ? ' bis ' + esc(fmtD(m.end)) : ' · ohne Ende'}${m.note ? ' · ' + esc(m.note) : ''} · ${total}× gegeben</small></span>
     <span><button class="x" data-endm="${esc(m.id)}">${m.end && m.end < d ? '' : 'beenden'}</button><button class="x" data-dm="${esc(m.id)}" aria-label="löschen">✕</button></span></div>
     ${act ? `<div class="row" style="margin-top:6px">${times.map(t => `<label style="display:inline-flex;flex-direction:row;align-items:center;gap:6px;background:var(--field);border-radius:999px;padding:6px 12px;color:var(--ink);font-size:14px"><input type="checkbox" data-give="${esc(m.id)}|${esc(t)}" ${m.given?.[d + '|' + t] ? 'checked' : ''} style="width:20px;min-height:20px">heute ${esc(t)}</label>`).join('')}</div>` : `<small class="muted">${m.start > d ? 'beginnt später' : 'beendet'}</small>`}</div>`;
@@ -272,6 +278,18 @@ $('pg-akte').addEventListener('change', async e => {
   const t = e.target, c = curCase; if (!c) return;
   if (t.dataset.f === 'status') { if (t.value !== 'pflege' && !c.outDate) c.outDate = today(); await saveCase(c); await load(); renderCase(c); return; }
   if (t.closest('#chips')) { c.findings = [...$('chips').querySelectorAll('input:checked')].map(x => x.value); await saveCase(c); await load(); return; }
+  if (t.id === 'mPreset') {
+    const pm = medById(t.value); if (!pm) { $('mInfo').hidden = true; return; }
+    $('mName').value = pm.name; $('mDose').value = pm.dose || ''; $('mTimes').value = (pm.times || []).join(', '); $('mDays').value = pm.days || ''; $('mNote').value = [pm.verabreichung, pm.note].filter(Boolean).join(' · ');
+    $('mInfo').hidden = false; $('mInfo').innerHTML = `<b>Wirkung:</b> ${esc(pm.wirkung)}<br><b>Verabreichung:</b> ${esc(pm.verabreichung)}${pm.rx ? '<br><b class="dosemiss">Verschreibungspflichtig – nur nach Rücksprache mit dem Tierarzt.</b>' : ''}${pm.dose ? '' : '<br><span class="dosemiss">Dosis fehlt noch – bitte nach Tierarzt/Beipackzettel eintragen.</span>'}`;
+    return;
+  }
+  if (t.id === 'dPreset') {
+    const d = P.diseases.find(x => x.id === t.value); if (!d) { $('dInfo').hidden = true; return; }
+    $('dInfo').hidden = false; $('dInfo').innerHTML = `<b>Symptome:</b> ${esc(d.symptome)}<br><b>Maßnahmen:</b> ${esc(d.massnahmen)}<br><b>Präparate:</b> ${esc((d.meds || []).map(id => medById(id)?.name).filter(Boolean).join(', ') || '–')}`;
+    return;
+  }
+  if (t.dataset.mdose) { const m = c.meds.find(x => x.id === t.dataset.mdose); if (m) { m.dose = t.value.trim(); await saveCase(c); await load(); t.style.borderColor = m.dose ? '' : 'var(--hot)'; } return; }
   if (t.dataset.give) { const [mid, time] = t.dataset.give.split('|'); const m = c.meds.find(x => x.id === mid); if (m) { await toggleGiven(c, m, time, t.checked); await load(); } return; }
 });
 $('pg-akte').addEventListener('click', async e => {
@@ -284,12 +302,26 @@ $('pg-akte').addEventListener('click', async e => {
       () => { t.textContent = '📍 Aktuellen Standort übernehmen'; toast('Standort nicht freigegeben.'); }, { enableHighAccuracy: true, timeout: 15000 });
     return;
   }
+  if (id === 'dApply') {
+    const d = P.diseases.find(x => x.id === $('dPreset').value); if (!d) { $('dPreset').focus(); return; }
+    c.meds = c.meds || []; c.log = c.log || [];
+    const added = [];
+    for (const mid of d.meds || []) { const pm = medById(mid); if (pm) { c.meds.push(medFromPreset(pm)); added.push(pm); } }
+    if (d.finding && !(c.findings || []).includes(d.finding)) c.findings = [...(c.findings || []), d.finding];
+    c.log.push({ id: uid(), d: today(), t: 'Behandlungsplan „' + d.name + '“ übernommen' + (added.length ? ': ' + added.map(x => x.name).join(', ') : '') + '.' + (d.massnahmen ? '\nMaßnahmen: ' + d.massnahmen : ''), created: Date.now() });
+    await saveCase(c); await load(); renderCase(c);
+    const miss = added.filter(x => !x.dose).length;
+    toast('Plan übernommen' + (miss ? ' – bei ' + miss + ' Präparat' + (miss > 1 ? 'en' : '') + ' fehlt noch die Dosis.' : '.'));
+    return;
+  }
   if (id === 'mAdd') {
     const name = $('mName').value.trim(); if (!name) { $('mName').focus(); return; }
     const times = $('mTimes').value.split(/[,;\s]+/).map(x => x.trim()).filter(x => /^\d{1,2}[:.]\d{2}$/.test(x)).map(x => x.replace('.', ':').padStart(5, '0'));
     const start = $('mStart').value || today(), days = parseInt($('mDays').value, 10);
     const end = days > 0 ? new Date(new Date(start + 'T12:00').getTime() + (days - 1) * 864e5).toLocaleDateString('sv') : '';
-    c.meds = c.meds || []; c.meds.push({ id: uid(), name, dose: $('mDose').value.trim(), times, start, end, note: $('mNote').value.trim(), given: {} });
+    const pm = medById($('mPreset')?.value);
+    c.meds = c.meds || []; c.meds.push({ id: uid(), name, dose: $('mDose').value.trim(), times, start, end, note: $('mNote').value.trim(), given: {}, preset: pm?.id || '', rx: !!pm?.rx });
+    if (pm && !pm.dose && $('mDose').value.trim()) { pm.dose = $('mDose').value.trim(); savePresets(); }
     c.log = c.log || []; c.log.push({ id: uid(), d: start, t: 'Behandlung begonnen: ' + name + ($('mDose').value ? ' (' + $('mDose').value.trim() + ')' : '') + (end ? ' bis ' + fmtD(end) : ''), created: Date.now() });
     await saveCase(c); await load(); renderCase(c); toast('Medikament eingetragen.'); return;
   }
@@ -382,6 +414,90 @@ async function exportCase(c, mode) {
   f.onload = () => { setTimeout(() => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch { toast('Drucken ging nicht – bitte „Als Datei speichern“ nutzen.'); } setTimeout(() => f.remove(), 60000); }, 300); };
 }
 
+/* ================= Vorlagen (Präparate & Krankheiten) ================= */
+const BUILTIN = self.TA_PRESETS || { meds: [], diseases: [] };
+let P;
+function loadPresets() {
+  try { P = JSON.parse(localStorage.getItem('ta_presets') || 'null'); } catch { P = null; }
+  if (!P) { P = { meds: BUILTIN.meds.map(m => ({ dose: '', ...m })), diseases: BUILTIN.diseases.map(d => ({ ...d })) }; savePresets(); }
+}
+function savePresets() { try { localStorage.setItem('ta_presets', JSON.stringify(P)); } catch {} }
+loadPresets();
+const medById = id => P.meds.find(m => m.id === id);
+let vTab = 'meds', vOpen = null;
+$('vTabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; vTab = b.dataset.v; for (const x of $('vTabs').children) x.setAttribute('aria-pressed', x === b); renderVorlagen(); });
+$('vQ').addEventListener('input', () => renderVorlagen());
+const vin = (id, f, label, val, type = 'text', extra = '') => `<label${extra}>${label}<input data-pv="${esc(id)}|${f}" type="${type}" value="${esc(val ?? '')}"></label>`;
+const varea = (id, f, label, val, extra = '') => `<label${extra}>${label}<textarea data-pv="${esc(id)}|${f}">${esc(val ?? '')}</textarea></label>`;
+function renderVorlagen() {
+  const q = $('vQ').value.trim().toLowerCase();
+  if (vTab === 'meds') {
+    const list = P.meds.filter(m => !q || [m.name, m.wirkstoff, m.wirkung].join(' ').toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name, 'de'));
+    $('vList').innerHTML = list.map(m => `<details class="tpl" data-id="${esc(m.id)}"${vOpen === m.id ? ' open' : ''}><summary><span>${esc(m.name)}<small>${esc(m.wirkung)}</small></span><span>${m.rx ? '<span class="badge rx">Rx</span> ' : ''}${m.dose ? '' : '<span class="badge">Dosis offen</span>'}</span></summary>
+      <div class="grid2">
+        ${vin(m.id, 'name', 'Name', m.name, 'text', ' class="wide"')}${vin(m.id, 'wirkstoff', 'Wirkstoff', m.wirkstoff)}
+        <label>Verschreibungspflichtig<select data-pv="${esc(m.id)}|rx"><option value="1"${m.rx ? ' selected' : ''}>ja (Rx, Tierarzt)</option><option value="0"${m.rx ? '' : ' selected'}>nein</option></select></label>
+        ${varea(m.id, 'wirkung', 'Wirkung / Einsatz', m.wirkung, ' class="wide"')}${varea(m.id, 'verabreichung', 'Verabreichung', m.verabreichung, ' class="wide"')}
+        ${vin(m.id, 'dose', 'Standard-Dosis (nach Tierarzt / Beipackzettel)', m.dose, 'text', ' class="wide"')}
+        ${vin(m.id, 'times', 'Uhrzeiten', (m.times || []).join(', '))}${vin(m.id, 'days', 'Dauer in Tagen', m.days, 'number')}
+        ${vin(m.id, 'note', 'Hinweis', m.note, 'text', ' class="wide"')}
+      </div><div class="row"><button class="x" data-vdel="${esc(m.id)}">Vorlage löschen</button></div></details>`).join('') || '<div class="empty">Keine Präparate gefunden.</div>';
+  } else {
+    const list = P.diseases.filter(d => !q || [d.name, d.symptome].join(' ').toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name, 'de'));
+    $('vList').innerHTML = list.map(d => `<details class="tpl" data-id="${esc(d.id)}"${vOpen === d.id ? ' open' : ''}><summary><span>${esc(d.name)}<small>${esc((d.meds || []).map(id => medById(id)?.name).filter(Boolean).join(', ') || 'keine Präparate verknüpft')}</small></span></summary>
+      <div class="grid2">
+        ${vin(d.id, 'name', 'Name der Krankheit', d.name, 'text', ' class="wide"')}
+        <label class="wide">Befund in der Akte ankreuzen<select data-pv="${esc(d.id)}|finding"><option value="">– keiner –</option>${FINDINGS.map(f => `<option${d.finding === f ? ' selected' : ''}>${esc(f)}</option>`).join('')}</select></label>
+        ${varea(d.id, 'symptome', 'Typische Symptome', d.symptome, ' class="wide"')}${varea(d.id, 'massnahmen', 'Maßnahmen / Pflege', d.massnahmen, ' class="wide"')}
+      </div>
+      <div class="flabel muted" style="margin-top:10px">Präparate im Behandlungsplan</div>
+      <div class="chips" style="margin-top:6px">${P.meds.slice().sort((a, b) => a.name.localeCompare(b.name, 'de')).map(m => `<label><input type="checkbox" data-pdm="${esc(d.id)}|${esc(m.id)}" ${(d.meds || []).includes(m.id) ? 'checked' : ''}>${esc(m.name)}</label>`).join('')}</div>
+      <div class="row"><button class="x" data-vdel="${esc(d.id)}">Vorlage löschen</button></div></details>`).join('') || '<div class="empty">Keine Krankheiten gefunden.</div>';
+  }
+}
+$('vList').addEventListener('toggle', e => { const d = e.target; if (d.classList?.contains('tpl')) vOpen = d.open ? d.dataset.id : (vOpen === d.dataset.id ? null : vOpen); }, true);
+$('vList').addEventListener('input', e => {
+  const k = e.target.dataset.pv; if (!k) return;
+  const [id, f] = k.split('|'), item = (vTab === 'meds' ? P.meds : P.diseases).find(x => x.id === id); if (!item) return;
+  let v = e.target.value;
+  if (f === 'rx') v = v === '1';
+  if (f === 'days') v = parseInt(v, 10) || '';
+  if (f === 'times') v = v.split(/[,;\s]+/).filter(x => /^\d{1,2}[:.]\d{2}$/.test(x)).map(x => x.replace('.', ':').padStart(5, '0'));
+  item[f] = v; savePresets();
+});
+$('vList').addEventListener('change', e => {
+  if (e.target.dataset.pv && (e.target.tagName === 'SELECT')) { e.target.dispatchEvent(new Event('input', { bubbles: true })); renderVorlagen(); return; }
+  const k = e.target.dataset.pdm; if (!k) return;
+  const [did, mid] = k.split('|'), d = P.diseases.find(x => x.id === did); if (!d) return;
+  d.meds = d.meds || []; d.meds = e.target.checked ? [...new Set([...d.meds, mid])] : d.meds.filter(x => x !== mid); savePresets();
+});
+$('vList').addEventListener('click', e => {
+  const id = e.target.dataset.vdel; if (!id) return;
+  if (!confirmTwice(e.target, 'Wirklich löschen?')) return;
+  if (vTab === 'meds') { P.meds = P.meds.filter(m => m.id !== id); for (const d of P.diseases) d.meds = (d.meds || []).filter(x => x !== id); }
+  else P.diseases = P.diseases.filter(d => d.id !== id);
+  savePresets(); renderVorlagen();
+});
+$('vNew').addEventListener('click', () => {
+  const id = 'u-' + uid();
+  if (vTab === 'meds') P.meds.push({ id, name: 'Neues Präparat', wirkstoff: '', wirkung: '', verabreichung: '', dose: '', times: ['08:00'], days: 5, rx: false, note: '' });
+  else P.diseases.push({ id, name: 'Neue Krankheit', finding: '', symptome: '', massnahmen: '', meds: [] });
+  savePresets(); vOpen = id; $('vQ').value = ''; renderVorlagen();
+  const el = $('vList').querySelector(`[data-id="${id}"] input`); el?.focus(); el?.select(); el?.scrollIntoView({ block: 'center' });
+});
+$('vRestore').addEventListener('click', () => {
+  let n = 0;
+  for (const m of BUILTIN.meds) if (!P.meds.some(x => x.id === m.id)) { P.meds.push({ dose: '', ...m }); n++; }
+  for (const d of BUILTIN.diseases) if (!P.diseases.some(x => x.id === d.id)) { P.diseases.push({ ...d }); n++; }
+  savePresets(); renderVorlagen(); toast(n ? n + ' Standardvorlagen wiederhergestellt.' : 'Alle Standardvorlagen sind schon da.');
+});
+/* Präparat aus Vorlage in eine Akte übernehmen */
+function medFromPreset(pm, start = today()) {
+  const days = parseInt(pm.days, 10);
+  const end = days > 0 ? new Date(new Date(start + 'T12:00').getTime() + (days - 1) * 864e5).toLocaleDateString('sv') : '';
+  return { id: uid(), name: pm.name, dose: pm.dose || '', times: (pm.times || []).slice(), start, end, note: [pm.verabreichung, pm.note].filter(Boolean).join(' · '), given: {}, preset: pm.id, rx: !!pm.rx };
+}
+
 /* ================= Daten ================= */
 function renderDaten() { $('setOrg').value = settings().org || ''; $('setPrefix').value = settings().prefix || ''; $('ver').textContent = 'Version ' + VERSION; }
 $('setOrg').addEventListener('input', e => setSetting('org', e.target.value));
@@ -390,7 +506,7 @@ function download(name, text, type) { const a = document.createElement('a'); a.h
 $('btnBackup').addEventListener('click', async () => {
   $('ioMsg').textContent = 'Sicherung wird erstellt …';
   const photos = await Promise.all((await allPhotos()).map(async p => ({ id: p.id, caseId: p.caseId, date: p.date, created: p.created, data: await blobToData(p.blob) })));
-  download('taubenakte-sicherung-' + today() + '.json', JSON.stringify({ app: 'taubenakte', version: 1, datum: new Date().toISOString(), settings: settings(), cases: CASES, photos }), 'application/json');
+  download('taubenakte-sicherung-' + today() + '.json', JSON.stringify({ app: 'taubenakte', version: 2, datum: new Date().toISOString(), settings: settings(), presets: P, cases: CASES, photos }), 'application/json');
   $('ioMsg').textContent = CASES.length + ' Akten und ' + photos.length + ' Fotos gesichert (Ordner „Downloads“).';
   try { localStorage.setItem('ta_lastbackup', today()); } catch {}
 });
@@ -402,6 +518,7 @@ $('fileRestore').addEventListener('change', async e => {
     for (const c of d.cases || []) { const ex = CASES.find(x => x.id === c.id); if (!ex || (c.updated || 0) > (ex.updated || 0)) { await tx('cases', 'readwrite', s => s.put(c)); n++; } }
     const have = new Set((await allPhotos()).map(x => x.id));
     for (const ph of d.photos || []) if (!have.has(ph.id)) { const blob = await (await fetch(ph.data)).blob(); await savePhoto({ id: ph.id, caseId: ph.caseId, date: ph.date, created: ph.created, blob }); p++; }
+    if (d.presets) { for (const m of d.presets.meds || []) if (!P.meds.some(x => x.id === m.id)) P.meds.push(m); for (const x of d.presets.diseases || []) if (!P.diseases.some(y => y.id === x.id)) P.diseases.push(x); savePresets(); }
     await load(); $('ioMsg').textContent = n + ' Akten und ' + p + ' Fotos übernommen.';
   } catch { $('ioMsg').textContent = 'Die Datei ist keine Taubenakte-Sicherung.'; }
   e.target.value = '';
