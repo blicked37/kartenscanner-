@@ -88,7 +88,17 @@ section h2{font-size:24px;font-weight:800;margin-bottom:8px}
 textarea{width:100%;min-height:90px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);padding:10px;font:14px/1.4 ui-monospace,monospace}
 details{margin-top:12px;background:var(--field);border-radius:14px;padding:12px 14px}
 summary{cursor:pointer;font-weight:700}
-footer{margin:30px 0 40px}
+footer{margin:30px 0 20px}
+body{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+.page>.wrap{padding-bottom:20px}
+nav.bottom{position:fixed;left:0;right:0;bottom:0;z-index:6;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:var(--band);padding:6px 6px calc(6px + env(safe-area-inset-bottom));gap:6px}
+nav.bottom button{background:none;color:#f3eee6;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;min-height:56px;font-size:14px;line-height:1.2}
+nav.bottom button span{font-size:20px}
+nav.bottom button b{font-size:12px;opacity:.8;font-weight:600}
+nav.bottom button[aria-pressed=true]{background:var(--main);color:#fff}
+.deckbar{margin-top:12px;padding:12px;border-radius:14px;background:var(--field)}
+.deckbar .deckpick{margin-top:0}
+body.deckon .deckbar{outline:2px solid var(--main)}
 .tabs2{display:flex;gap:6px;margin-top:14px;background:var(--field);border-radius:14px;padding:4px}
 .tabs2 button{flex:1;background:none}
 .tabs2 button[aria-pressed=true]{background:var(--main);color:#fff}
@@ -118,6 +128,7 @@ footer{margin:30px 0 40px}
   </div>
 </header>
 
+<div class="page" id="pg-scan">
 <div class="cam" id="cam">
   <video id="video" playsinline muted></video>
   <div class="guide" id="guide"><div id="zones"></div></div>
@@ -135,8 +146,11 @@ footer{margin:30px 0 40px}
     <button id="btnStop">Kamera aus</button>
   </div>
 </div>
-
-<main class="wrap">
+<div class="wrap">
+  <div class="deckbar">
+    <label class="deckpick">Gescannte Karten eintragen in<select id="optDeck"></select></label>
+    <div class="row" id="quickDeck" hidden><input id="quickDeckName" placeholder="Name des neuen Decks" aria-label="Name des neuen Decks" style="flex:1 1 10em"><button class="go" id="btnQuickDeck">Anlegen</button></div>
+  </div>
   <div class="live" id="live" hidden>
     <div class="liveHead"><b>Das liest die App gerade</b><span id="liveAge" class="muted"></span></div>
     <div id="liveZones"></div>
@@ -150,11 +164,11 @@ footer{margin:30px 0 40px}
     <label>Sprache der Karten<select id="optLang"></select></label>
     <label>Ausführung<select id="optVar"></select></label>
   </div>
-  <label class="deckpick">Eintragen in<select id="optDeck"></select></label>
   <label class="check" id="fastRow" hidden><input type="checkbox" id="optFast"> <span>Schnellmodus Magic: nur Set-Kürzel + Nummer lesen <span class="muted">(für Karten ab 2014, etwa doppelt so schnell)</span></span></label>
   <label class="check"><input type="checkbox" id="optAuto" checked> Eindeutige Karten automatisch eintragen</label>
   <label class="check"><input type="checkbox" id="optSound" checked> Ton und Vibration beim Eintragen</label>
   <label class="check"><input type="checkbox" id="optLive" checked> Anzeigen, was die App liest</label>
+
 
   <section>
     <h2>Suchen</h2>
@@ -163,13 +177,11 @@ footer{margin:30px 0 40px}
     <div class="muted" id="dbInfo" style="margin-top:6px">Datenbank wird geladen …</div>
   </section>
 
-  <section>
-    <h2>Decks</h2>
-    <p class="muted">Karten, die du in ein Deck einträgst, landen automatisch auch in der Sammlung. Aus einem Deck entfernen lässt sie in der Sammlung.</p>
-    <div class="row"><input id="newDeck" placeholder="Name für neues Deck" aria-label="Name für neues Deck" style="flex:1 1 12em"><button class="go" id="btnNewDeck">Deck anlegen</button></div>
-    <div id="decks"></div>
-  </section>
+</div>
+</div>
 
+<div class="page" id="pg-coll" hidden>
+<div class="wrap">
   <section>
     <h2>Meine Sammlung</h2>
     <div class="stats">
@@ -205,8 +217,28 @@ footer{margin:30px 0 40px}
     </details>
   </section>
 
-  <footer class="muted">Kartendaten: TCGdex (Pokémon), MTGJSON (Magic). Inoffizielle Sammler-App, nicht verbunden mit Nintendo, The Pokémon Company oder Wizards of the Coast. Funktioniert nach dem ersten Laden auch offline.</footer>
-</main>
+
+  <footer class="muted">Kartendaten: TCGdex (Pokémon), MTGJSON (Magic). Inoffizielle Sammler-App, nicht verbunden mit Nintendo, The Pokémon Company oder Wizards of the Coast. Funktioniert nach dem ersten Laden auch offline. <span id="ver"></span></footer>
+</div>
+</div>
+
+<div class="page" id="pg-decks" hidden>
+<div class="wrap">
+  <section>
+    <h2>Decks</h2>
+    <p class="muted">Karten, die du in ein Deck einträgst, landen automatisch auch in der Sammlung. Aus einem Deck entfernen lässt sie in der Sammlung.</p>
+    <div class="row"><input id="newDeck" placeholder="Name für neues Deck" aria-label="Name für neues Deck" style="flex:1 1 12em"><button class="go" id="btnNewDeck">Deck anlegen</button></div>
+    <div id="decks"></div>
+  </section>
+
+</div>
+</div>
+
+<nav class="bottom" aria-label="Bereiche">
+  <button data-pg="scan" aria-pressed="true"><span aria-hidden="true">◉</span>Scannen</button>
+  <button data-pg="coll" aria-pressed="false"><span aria-hidden="true">▤</span>Sammlung <b id="navColl"></b></button>
+  <button data-pg="decks" aria-pressed="false"><span aria-hidden="true">❖</span>Decks <b id="navDecks"></b></button>
+</nav>
 
 <script src="tess/tesseract.min.js"></script>
 <script src="app.js"></script>

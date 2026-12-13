@@ -260,7 +260,8 @@ function renderColl() {
   const C = coll(), all = Object.entries(C).map(([id, d]) => ({ id, ...d })), adeck = activeDeck();
   const groups = new Map();
   for (const c of all) { const g = c.edition || c.edition_en || 'Unbekannte Edition'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(c); }
-  $('sTotal').textContent = all.reduce((s, c) => s + (+c.anzahl || 0), 0); $('sUnique').textContent = all.length; $('sSets').textContent = groups.size;
+  const tot = all.reduce((s, c) => s + (+c.anzahl || 0), 0); $('navColl').textContent = tot ? '(' + tot + ')' : '';
+  $('sTotal').textContent = tot; $('sUnique').textContent = all.length; $('sSets').textContent = groups.size;
   const q = $('q').value.trim().toLowerCase(), so = $('sort').value;
   const match = c => !q || [c.name, c.name_en, c.name_de, c.edition, c.nummer, c.setcode].join(' ').toLowerCase().includes(q);
   const sorter = { nr: (a, b) => nrVal(a.nummer) - nrVal(b.nummer), name: (a, b) => String(a.name).localeCompare(String(b.name), 'de'), qty: (a, b) => b.anzahl - a.anzahl }[so];
@@ -342,17 +343,37 @@ function setView(v) {
 /* Decks anzeigen */
 function fillDeckPick(keep) {
   const v = keep ?? $('optDeck').value;
-  $('optDeck').innerHTML = '<option value="">nur Sammlung</option>' + decks().map(d => `<option value="${esc(d.id)}">Deck: ${esc(d.name)}</option>`).join('');
+  $('optDeck').innerHTML = '<option value="">nur Sammlung</option>' + decks().map(d => `<option value="${esc(d.id)}">Sammlung + Deck „${esc(d.name)}“</option>`).join('') + '<option value="__new">+ Neues Deck anlegen …</option>';
   $('optDeck').value = decks().some(d => d.id === v) ? v : '';
+  lastDeckPick = $('optDeck').value;
+  document.body.classList.toggle('deckon', !!$('optDeck').value);
+  $('navDecks').textContent = decks().length ? '(' + decks().length + ')' : '';
 }
-$('optDeck').addEventListener('change', () => { renderDecks(); renderColl(); try { localStorage.setItem('kb_deck_' + game, $('optDeck').value); } catch {} });
-$('btnNewDeck').addEventListener('click', () => {
-  const name = $('newDeck').value.trim(); if (!name) { $('newDeck').focus(); return; }
+let lastDeckPick = '';
+$('optDeck').addEventListener('change', () => {
+  if ($('optDeck').value === '__new') { $('optDeck').value = lastDeckPick; $('quickDeck').hidden = false; $('quickDeckName').focus(); return; }
+  lastDeckPick = $('optDeck').value; $('quickDeck').hidden = true;
+  document.body.classList.toggle('deckon', !!lastDeckPick);
+  renderDecks(); renderColl(); try { localStorage.setItem('kb_deck_' + game, lastDeckPick); } catch {}
+});
+function createDeck(name) {
   const d = { id: 'd' + Date.now().toString(36), name, cards: {} };
-  decks().push(d); persistDecks(); $('newDeck').value = '';
+  decks().push(d); persistDecks();
   fillDeckPick(d.id); try { localStorage.setItem('kb_deck_' + game, d.id); } catch {}
   renderDecks(); renderColl();
+  return d;
+}
+$('btnQuickDeck').addEventListener('click', () => {
+  const name = $('quickDeckName').value.trim(); if (!name) { $('quickDeckName').focus(); return; }
+  createDeck(name); $('quickDeckName').value = ''; $('quickDeck').hidden = true;
+  msg('Deck „' + name + '“ angelegt – gescannte Karten landen jetzt dort und in der Sammlung.');
 });
+$('quickDeckName').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnQuickDeck').click(); });
+$('btnNewDeck').addEventListener('click', () => {
+  const name = $('newDeck').value.trim(); if (!name) { $('newDeck').focus(); return; }
+  createDeck(name); $('newDeck').value = '';
+});
+$('newDeck').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnNewDeck').click(); });
 function deckText(d) {
   return Object.values(d.cards).sort((a, b) => String(a.name).localeCompare(String(b.name), 'de'))
     .map(c => game === 'mtg' ? `${c.anzahl} ${c.name_en || c.name} (${c.setcode}) ${c.nummer}` : `${c.anzahl} ${c.name} ${c.setcode || ''} ${c.nummer}`.replace(/\s+/g, ' ')).join('\n');
@@ -382,7 +403,7 @@ $('decks').addEventListener('click', async e => {
     } else if (--c.anzahl < 1) delete d.cards[k];
     persistDecks(); renderDecks(); return;
   }
-  if (x === 'use') { $('optDeck').value = d.id; $('optDeck').dispatchEvent(new Event('change')); $('cam').scrollIntoView({ behavior: 'smooth' }); }
+  if (x === 'use') { $('optDeck').value = d.id; $('optDeck').dispatchEvent(new Event('change')); showPage('scan'); }
   if (x === 'copy') { try { await navigator.clipboard.writeText(deckText(d)); b.textContent = 'Kopiert ✓'; } catch { b.textContent = 'Kopieren blockiert'; } setTimeout(() => b.textContent = 'Deckliste kopieren', 1500); }
   if (x === 'ren') {
     const inp = document.createElement('input'); inp.value = d.name; inp.setAttribute('aria-label', 'Neuer Deckname');
@@ -553,7 +574,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && sca
 
 async function loop() {
   while (scanning) {
-    if (paused || choosing || !$('video').videoWidth) { await sleep(300); continue; }
+    if (paused || choosing || curPage !== 'scan' || !$('video').videoWidth) { await sleep(300); continue; }
     status('Suche Karte … ' + hint());
     let r;
     try { r = await recognizeFrame(); } catch { await sleep(500); continue; }
@@ -580,6 +601,18 @@ async function loop() {
 if (location.hash === '#debug') window.KSD = { grab, guideInVideo, getOCR, zones: () => G().zones };
 function flash() { $('guide').classList.add('hit'); setTimeout(() => $('guide').classList.remove('hit'), 700); }
 
+/* ================= Reiter ================= */
+let curPage = 'scan';
+function showPage(pg) {
+  curPage = pg;
+  for (const id of ['scan', 'coll', 'decks']) $('pg-' + id).hidden = id !== pg;
+  for (const b of document.querySelectorAll('nav.bottom button')) b.setAttribute('aria-pressed', b.dataset.pg === pg);
+  if (pg === 'coll') renderColl();
+  if (pg === 'decks') renderDecks();
+  window.scrollTo(0, 0);
+}
+for (const b of document.querySelectorAll('nav.bottom button')) b.addEventListener('click', () => showPage(b.dataset.pg));
+
 /* ================= Spiel wechseln ================= */
 function fillOpts() {
   $('optLang').innerHTML = G().langs.map(l => `<option>${esc(l)}</option>`).join('');
@@ -605,5 +638,12 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+const VERSION = '5 (13.12.2026)';
+$('ver').textContent = 'Version ' + VERSION;
+if ('serviceWorker' in navigator) {
+  const had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !reloaded && !scanning) { reloaded = true; location.reload(); } });
+}
 }
