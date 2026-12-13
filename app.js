@@ -351,17 +351,42 @@ function grab(zone) {
   x.drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
   return prep(c);
 }
+const ZLABEL = { title: 'Name', code: 'Nummer / Set' };
+function drawZones() {
+  $('zones').innerHTML = G().zones.map((z, i) => `<div class="zone" id="z${i}" style="left:${z[0] * 100}%;top:${z[1] * 100}%;width:${z[2] * 100}%;height:${z[3] * 100}%"><span>${ZLABEL[z[4]]}</span></div>`).join('');
+}
 async function recognizeFrame() {
-  const g = game, w = await getOCR(g), texts = { title: '', code: '' };
+  const g = game, w = await getOCR(g), texts = { title: '', code: '' }, shots = [];
   for (const z of GAMES[g].zones) {
     await w.setParameters(z[4] === 'code'
       ? { tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/•· ', tessedit_pageseg_mode: '11' }
       : { tessedit_char_whitelist: '', tessedit_pageseg_mode: '7' });
-    const { data } = await w.recognize(grab(z));
+    const cv = grab(z);
+    const { data } = await w.recognize(cv);
     texts[z[4]] += '\n' + data.text;
+    shots.push({ cv, label: ZLABEL[z[4]], text: data.text.trim(), conf: Math.round(data.confidence || 0) });
   }
   if (g !== game) return null;
-  return g === 'pkmn' ? pParse(texts.code) : mParse(texts.title, texts.code);
+  const r = g === 'pkmn' ? pParse(texts.code) : mParse(texts.title, texts.code);
+  r.shots = shots;
+  return r;
+}
+function showLive(r) {
+  if (!$('optLive').checked) { $('live').hidden = true; return; }
+  $('live').hidden = false;
+  const box = $('liveZones'); box.innerHTML = '';
+  r.shots.forEach((s, i) => {
+    const d = document.createElement('div'); d.className = 'lz';
+    const lab = document.createElement('small'); lab.textContent = s.label + (s.text ? ' – Sicherheit ' + s.conf + ' %' : '');
+    const code = document.createElement('code'); code.textContent = s.text ? '„' + s.text.replace(/\s+/g, ' ') + '“' : '(nichts gelesen)';
+    d.append(lab, s.cv, code); box.append(d);
+    const z = $('z' + i); if (z) z.classList.toggle('ok', !!s.text && s.conf > 50);
+  });
+  const res = $('liveResult');
+  if (r.sure) { res.textContent = '→ Erkannt: ' + ((r.sure.de && $('optLang').value === 'Deutsch') ? r.sure.de : r.sure.en) + ' · ' + r.sure.edition + ' · ' + r.sure.nummer; res.className = 'liveRes good'; }
+  else if (r.list.length) { res.textContent = '→ ' + r.list.length + ' mögliche Karten – noch nicht eindeutig'; res.className = 'liveRes'; }
+  else { res.textContent = '→ Noch keine Karte erkannt. ' + G().hint; res.className = 'liveRes bad'; }
+  $('liveAge').textContent = new Date().toLocaleTimeString('de-DE');
 }
 
 /* ================= Kamera + Scan-Schleife ================= */
@@ -383,6 +408,7 @@ async function startCam() {
   scanning = true; paused = false; loop();
 }
 function stopCam() {
+  $('live').hidden = true;
   scanning = false; stream?.getTracks().forEach(t => t.stop()); stream = null;
   $('startBox').hidden = false; $('over').hidden = true; status('');
   try { wake?.release(); } catch {}
@@ -390,6 +416,7 @@ function stopCam() {
 $('btnStop').addEventListener('click', stopCam);
 $('btnPause').addEventListener('click', () => { paused = !paused; $('btnPause').textContent = paused ? 'Weiter' : 'Pause'; status(paused ? 'Pausiert' : ''); });
 $('btnTorch').addEventListener('click', async () => { torch = !torch; try { await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch }] }); } catch {} });
+$('optLive').addEventListener('change', () => { if (!$('optLive').checked) $('live').hidden = true; });
 document.addEventListener('visibilitychange', () => { if (document.hidden && scanning) stopCam(); });
 
 async function loop() {
@@ -399,6 +426,7 @@ async function loop() {
     let r;
     try { r = await recognizeFrame(); } catch { await sleep(500); continue; }
     if (!r || !scanning) continue;
+    showLive(r);
     if (r.lang) $('optLang').value = r.lang;
     const key = r.sure ? r.sure.uid : (r.list.length ? 'multi:' + r.list.slice(0, 3).map(h => h.uid).join(',') : '');
     if (!key) { if (++empty >= 2) { addedUid = null; prevKey = ''; } same = 0; continue; }
@@ -428,7 +456,7 @@ function fillOpts() {
 async function setGame(g) {
   game = g; document.body.dataset.game = g;
   for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-pressed', b.dataset.game === g);
-  fillOpts(); showHits([]); choosing = false; addedUid = null; prevKey = ''; $('found').innerHTML = ''; $('find').value = '';
+  fillOpts(); drawZones(); showHits([]); choosing = false; addedUid = null; prevKey = ''; $('found').innerHTML = ''; $('find').value = '';
   $('find').disabled = true; $('dbInfo').textContent = 'Datenbank wird geladen …';
   renderColl();
   try {

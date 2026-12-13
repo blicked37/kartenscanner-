@@ -1,5 +1,5 @@
 // Offline-Speicher: alles einmal laden, danach aus dem Cache
-const V = 'ks-v1';
+const V = 'ks-v2';
 const FILES = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
   'data/pokemon.json', 'data/magic.json', 'tess/tesseract.min.js', 'tess/worker.min.js',
   'tess/core/tesseract-core-lstm.wasm.js', 'tess/core/tesseract-core-simd-lstm.wasm.js',
@@ -8,5 +8,13 @@ self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.add
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
-  e.respondWith(caches.match(e.request, { ignoreSearch: true }).then(r => r || fetch(e.request)));
+  const u = new URL(e.request.url);
+  const fresh = e.request.mode === 'navigate' || /\.(html|js|webmanifest)$/.test(u.pathname) && !u.pathname.includes('/tess/');
+  if (fresh) {
+    // Seite und Programm: erst online neu holen, sonst aus dem Cache (so kommen Updates sofort an)
+    e.respondWith(fetch(e.request).then(r => { const c = r.clone(); caches.open(V).then(k => k.put(e.request, c)); return r; })
+      .catch(() => caches.match(e.request, { ignoreSearch: true })));
+  } else {
+    e.respondWith(caches.match(e.request, { ignoreSearch: true }).then(r => r || fetch(e.request)));
+  }
 });
