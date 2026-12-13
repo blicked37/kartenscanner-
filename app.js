@@ -602,7 +602,7 @@ function runBuild() {
     const inDeck = d?.cards['n:' + c.en]?.anzahl || 0;
     const nm = c.de || c.en, txt = c.xDe || c.xEn, tl = c.tDe || c.tEn;
     const im = $('bImg').checked ? cardImg(c) : null;
-    return `<div class="bcard${im && im.src ? ' withimg' : ''}">${im && im.src ? `<img class="cimg" loading="lazy" src="${esc(im.src)}" data-alt="${esc(im.alt)}" alt="${esc(nm)}" data-z="${i}">` : ''}<div class="binfo"><div class="top"><span><span class="nm">${esc(nm)}</span>${c.de && c.de !== c.en ? ' <span class="muted">(' + esc(c.en) + ')</span>' : ''}</span><span>${symHTML(c.cost)}</span></div>
+    return `<div class="bcard${im && im.src ? ' withimg' : ''}">${im && im.src ? `<img class="cimg" loading="lazy" src="${esc(im.src)}" data-alt="${esc(im.alt)}" alt="${esc(nm)}" data-z="${i}">` : ''}<div class="binfo"><div class="top"><span><span class="nm" data-z="${i}" style="cursor:zoom-in">${esc(nm)}</span>${c.de && c.de !== c.en ? ' <span class="muted">(' + esc(c.en) + ')</span>' : ''}</span><span>${symHTML(c.cost)}</span></div>
       <div class="tl">${esc(tl)}${c.pt ? ' · ' + esc(c.pt) : ''}</div>
       ${txt ? `<div class="tx">${esc(txt)}</div>` : ''}
       <div class="acts">${have ? `<span class="own2">${have}× in der Sammlung</span>` : '<span class="muted">nicht in der Sammlung</span>'}
@@ -613,11 +613,54 @@ function runBuild() {
 $('bList').addEventListener('error', e => { const im = e.target; if (im.tagName === 'IMG' && im.dataset.alt && im.src !== im.dataset.alt) im.src = im.dataset.alt; else if (im.tagName === 'IMG') im.remove(); }, true);
 $('bImg').addEventListener('change', () => { try { localStorage.setItem('kb_bimg', $('bImg').checked ? '1' : '0'); } catch {} runBuild(); });
 try { if (localStorage.getItem('kb_bimg') === '0') $('bImg').checked = false; } catch {}
-$('zoom').addEventListener('click', () => { $('zoom').hidden = true; });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') $('zoom').hidden = true; });
+/* große Ansicht: wischen zwischen den Treffern, direkt ins Deck legen */
+let zList = [];
+function zSlide(c, i) {
+  const im = cardImg(c), nm = c.de || c.en, d = decks().find(x => x.id === $('bDeck').value);
+  return `<div class="zs" data-i="${i}">${im.src ? `<img loading="lazy" src="${esc(im.src)}" data-alt="${esc(im.alt)}" alt="${esc(nm)}">` : ''}
+    <div class="zinfo"><div><b>${esc(nm)}</b> ${symHTML(c.cost)}</div><div class="tl">${esc(c.tDe || c.tEn)}${c.pt ? ' · ' + esc(c.pt) : ''}</div>
+      <div class="zown" data-own="${i}">${zOwn(c, d)}</div>
+      ${d ? `<div class="row"><button class="zminus" data-zm="${i}" aria-label="eine aus dem Deck nehmen">−</button><button class="go zplus" data-zb="${i}">${zBtn(c, d)}</button></div>` : '<div class="muted">Zum Hinzufügen erst im Reiter Decks ein Deck anlegen.</div>'}</div></div>`;
+}
+function zOwn(c, d) {
+  const have = Object.values(coll('mtg')).filter(x => x.name_en === c.en).reduce((s, x) => s + (+x.anzahl || 0), 0);
+  const inDeck = d?.cards['n:' + c.en]?.anzahl || 0;
+  return (have ? `<span class="own2">${have}× in der Sammlung</span>` : '<span class="muted">nicht in der Sammlung</span>') + (inDeck ? ` · <span class="own2">${inDeck}× im Deck</span>` : '');
+}
+const zBtn = (c, d) => '+ ins Deck „' + esc(d.name) + '“';
+function openZoom(i) {
+  zList = bRes.slice(0, Math.max(bOpen, i + 1));
+  $('zRail').innerHTML = zList.map(zSlide).join('') + (bRes.length > zList.length ? '<div class="zs"><button class="go" id="zMore">Weitere Karten laden</button></div>' : '');
+  $('zoom').hidden = false; document.body.style.overflow = 'hidden';
+  requestAnimationFrame(() => { $('zRail').scrollLeft = i * $('zRail').clientWidth; zPos(); });
+}
+function closeZoom() { $('zoom').hidden = true; document.body.style.overflow = ''; runBuild(); }
+const zIdx = () => Math.round($('zRail').scrollLeft / Math.max(1, $('zRail').clientWidth));
+function zPos() { $('zPos').textContent = Math.min(zIdx() + 1, zList.length) + ' / ' + bRes.length; }
+function zGo(dir) { const r = $('zRail'); r.scrollTo({ left: (zIdx() + dir) * r.clientWidth, behavior: 'smooth' }); }
+let zt; $('zRail').addEventListener('scroll', () => { clearTimeout(zt); zt = setTimeout(zPos, 80); });
+$('zClose').addEventListener('click', closeZoom);
+$('zPrev').addEventListener('click', () => zGo(-1));
+$('zNext').addEventListener('click', () => zGo(1));
+document.addEventListener('keydown', e => {
+  if ($('zoom').hidden) return;
+  if (e.key === 'Escape') closeZoom(); else if (e.key === 'ArrowRight') zGo(1); else if (e.key === 'ArrowLeft') zGo(-1);
+});
+$('zRail').addEventListener('error', e => { const im = e.target; if (im.tagName === 'IMG' && im.dataset.alt && im.src !== im.dataset.alt) im.src = im.dataset.alt; }, true);
+$('zRail').addEventListener('click', e => {
+  if (e.target.id === 'zMore') { const i = zList.length; bOpen += 40; openZoom(i); return; }
+  const b = e.target.closest('[data-zb],[data-zm]'); if (!b) return;
+  const i = +(b.dataset.zb ?? b.dataset.zm), c = zList[i], d = decks().find(x => x.id === $('bDeck').value); if (!c || !d) return;
+  const k = 'n:' + c.en;
+  if (b.dataset.zb != null) deckAdd(d, k, { name: c.de || c.en, name_en: c.en, setcode: '', nummer: '', edition: '' });
+  else if (d.cards[k] && --d.cards[k].anzahl < 1) delete d.cards[k];
+  persistDecks(); renderDecks(); fillDeckPick();
+  const o = $('zRail').querySelector(`[data-own="${i}"]`); if (o) o.innerHTML = zOwn(c, d);
+  if (b.dataset.zb != null) { b.textContent = '✓ hinzugefügt'; setTimeout(() => { b.innerHTML = zBtn(c, d); }, 700); if ($('optSound').checked) try { navigator.vibrate?.(30); } catch {} }
+});
 $('bList').addEventListener('click', e => {
   if (e.target.id === 'bMore') { bOpen += 40; runBuild(); return; }
-  if (e.target.dataset.z != null) { const zi = $('zoomImg'); zi.src = e.target.src; zi.alt = e.target.alt; $('zoom').hidden = false; return; }
+  if (e.target.dataset.z != null) { openZoom(+e.target.dataset.z); return; }
   const t = e.target.closest('.tx'); if (t) { t.classList.toggle('open'); return; }
   const b = e.target.closest('[data-b]'); if (!b) return;
   const c = bRes[+b.dataset.b], d = decks().find(x => x.id === $('bDeck').value); if (!c || !d) return;
@@ -943,7 +986,7 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '12 (13.12.2026)';
+const VERSION = '13 (13.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 if ('serviceWorker' in navigator) {
   const had = !!navigator.serviceWorker.controller;
