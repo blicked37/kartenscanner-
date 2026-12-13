@@ -855,7 +855,7 @@ const OCR = {};
 async function getOCR(g) {
   if (OCR[g]) return OCR[g];
   const base = new URL('tess/', location.href).href;
-  OCR[g] = Tesseract.createWorker(GAMES[g].ocrLangs, 1, { workerPath: base + 'worker.min.js', corePath: base + 'core/', langPath: base + 'lang', workerBlobURL: false, gzip: true });
+  OCR[g] = Tesseract.createWorker(g === 'code' ? 'eng' : GAMES[g].ocrLangs, 1, { workerPath: base + 'worker.min.js', corePath: base + 'core/', langPath: base + 'lang', workerBlobURL: false, gzip: true });
   try { return await OCR[g]; } catch (e) { delete OCR[g]; throw e; }
 }
 /* Bild für die Texterkennung aufbereiten.
@@ -875,7 +875,7 @@ function prep(canvas, mayInvert = true, mode = 'stretch') {
   if (hi - lo < 25) { lo = 0; hi = 255; }
   const k = 255 / Math.max(1, hi - lo);
   for (let p = 0; p < n; p++) Y[p] = (Y[p] - lo) * k;
-  if (mode === 'stretch') {
+  if (mode === 'stretch' && !spar()) {
     /* leicht schärfen (hilft bei weiter entfernten oder leicht unscharfen Karten) */
     const S = new Uint8ClampedArray(n);
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
@@ -967,10 +967,15 @@ function guideInVideo() {
 }
 /* mehrere Kamerabilder mitteln: weniger Rauschen bei wenig Licht */
 let cycle = 0;
-async function grab(zone, frames = 3) {
-  const v = $('video'), g = guideInVideo();
+/* Sparmodus für ältere Handys: 1 Bild statt 3, kleinere Ausschnitte, kein Schärfen, weniger Lesefelder */
+let avgMs = 0, sparAuto = false;
+const spar = () => $('optSpeed').value === 'spar' || ($('optSpeed').value === 'auto' && sparAuto);
+let still = null;
+async function grab(zone, frames = spar() ? 1 : 3) {
+  if (still) frames = 1;
+  const v = still || $('video'), g = guideInVideo();
   const sx = g.x + zone[0] * g.w, sy = g.y + zone[1] * g.h, sw = zone[2] * g.w, sh = zone[3] * g.h;
-  const c = document.createElement('canvas'), k = Math.max(1, Math.min(4, 1400 / sw));
+  const c = document.createElement('canvas'), k = Math.max(1, Math.min(spar() ? 3 : 4, (spar() ? 900 : 1400) / sw));
   c.width = Math.round(sw * k); c.height = Math.round(sh * k);
   const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high';
   let accu = null;
@@ -996,8 +1001,10 @@ function drawZones() {
   $('zones').innerHTML = activeZones().map((z, i) => `<div class="zone" id="z${i}" style="left:${z[0] * 100}%;top:${z[1] * 100}%;width:${z[2] * 100}%;height:${z[3] * 100}%"><span>${game === 'mtg' ? (z[4] === 'title' ? 'Name' : 'Set-Kürzel + Nummer') : ZLABEL[z[4]]}</span></div>`).join('');
 }
 async function recognizeFrame() {
-  const g = game, w = await getOCR(g), texts = { title: '', code: '' }, shots = [];
-  for (const z of activeZones(g)) {
+  const g = game, t0 = performance.now(), texts = { title: '', code: '' }, shots = [];
+  const zones = activeZones(g).filter(z => !(spar() && g === 'pkmn' && z[4] === 'title'));
+  for (const z of zones) {
+    const w = await getOCR(z[4] === 'code' ? 'code' : g);
     await w.setParameters(z[4] === 'code'
       ? { tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/•· ', tessedit_pageseg_mode: cycle % 2 ? '6' : '11', user_defined_dpi: '300' }
       : { tessedit_char_whitelist: TEXT_CHARS, tessedit_pageseg_mode: z[3] > .15 ? '6' : '7', user_defined_dpi: '300' });
@@ -1011,6 +1018,9 @@ async function recognizeFrame() {
   if (g === 'pkmn' && !r.lang && r.sure) r.lang = langFromTitle(texts.title, r.sure);
   r.shots = shots;
   r.dark = Math.min(...shots.map(x => x.cv.mean)) < 60;
+  const ms = performance.now() - t0; avgMs = avgMs ? avgMs * .6 + ms * .4 : ms;
+  if ($('optSpeed').value === 'auto' && !sparAuto && avgMs > 4000) { sparAuto = true; msg('Dieses Handy ist etwas langsamer – Sparmodus eingeschaltet.'); }
+  r.ms = ms;
   return r;
 }
 function showLive(r) {
@@ -1028,7 +1038,7 @@ function showLive(r) {
   if (r.sure) { res.textContent = '→ Erkannt: ' + ((r.sure.de && langPref() === 'Deutsch') ? r.sure.de : r.sure.en) + ' · ' + r.sure.edition + ' · ' + r.sure.nummer + (r.lang ? ' · ' + r.lang : ''); res.className = 'liveRes good'; }
   else if (r.list.length) { res.textContent = '→ ' + r.list.length + ' mögliche Karten – noch nicht eindeutig'; res.className = 'liveRes'; }
   else { res.textContent = '→ Noch keine Karte erkannt. ' + hint(); res.className = 'liveRes bad'; }
-  $('liveAge').textContent = new Date().toLocaleTimeString('de-DE');
+  $('liveAge').textContent = (r.ms ? (r.ms / 1000).toFixed(1).replace('.', ',') + ' s pro Leseversuch' + (spar() ? ' · Sparmodus' : '') + ' · ' : '') + new Date().toLocaleTimeString('de-DE');
 }
 
 /* ================= Kamera + Scan-Schleife ================= */
@@ -1048,7 +1058,7 @@ async function startCam() {
   try { await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }, { exposureMode: 'continuous' }, { whiteBalanceMode: 'continuous' }] }); } catch {}
   try { wake = await navigator.wakeLock?.request('screen'); } catch {}
   status('Texterkennung wird geladen …');
-  try { await loadDB(game); await getOCR(game); } catch { status('Texterkennung konnte nicht geladen werden.'); return; }
+  try { await loadDB(game); await getOCR(game); await getOCR('code'); } catch { status('Texterkennung konnte nicht geladen werden.'); return; }
   scanning = true; paused = false; loop();
 }
 function stopCam() {
@@ -1063,6 +1073,8 @@ $('btnPause').addEventListener('click', () => { paused = !paused; $('btnPause').
 async function setTorch(on) { torch = on; $('btnTorch').textContent = on ? 'Licht aus' : 'Licht'; $('btnTorch').classList.remove('warn'); try { await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: on }] }); } catch {} }
 $('btnTorch').addEventListener('click', () => setTorch(!torch));
 try { $('optFast').checked = localStorage.getItem('kb_fast') === '1'; } catch {}
+try { const v = localStorage.getItem('kb_speed'); if (v) $('optSpeed').value = v; } catch {}
+$('optSpeed').addEventListener('change', () => { sparAuto = false; avgMs = 0; try { localStorage.setItem('kb_speed', $('optSpeed').value); } catch {} });
 for (const [id, key] of [['optAutoLight', 'kb_autolight'], ['optPrice', 'kb_price']]) {
   try { const v = localStorage.getItem(key); if (v != null) $(id).checked = v === '1'; } catch {}
   $(id).addEventListener('change', () => { try { localStorage.setItem(key, $(id).checked ? '1' : '0'); } catch {} });
@@ -1073,7 +1085,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && sca
 
 async function loop() {
   while (scanning) {
-    if (paused || choosing || curPage !== 'scan' || !$('video').videoWidth) { await sleep(300); continue; }
+    if (paused || choosing || photoBusy || !$('optLiveScan').checked || curPage !== 'scan' || !$('video').videoWidth) { if (!$('optLiveScan').checked && !photoBusy && curPage === 'scan' && !choosing) status('Live-Lesen aus – Karte ausrichten und auf „Foto“ tippen.'); await sleep(300); continue; }
     if (lock) { await lockStep(); continue; }
     status('Suche Karte … ' + hint());
     let r;
@@ -1089,30 +1101,34 @@ async function loop() {
     if (!key) { cycle++; if (++empty >= 3) { addedUid = null; prevKey = ''; same = 0; } continue; }
     empty = 0; same = key === prevKey ? same + 1 : 1; prevKey = key;
     if (same < 2) { status('Erkannt? Kurz ruhig halten …'); continue; }
-    if (r.sure) {
-      if (r.sure.uid === addedUid) { status('Schon eingetragen – nächste Karte.'); continue; }
-      if ($('optAuto').checked) {
-        addCard(r.sure); addedUid = r.sure.uid; flash();
-        status('Eingetragen! Nächste Karte – oder dieselbe kurz rausnehmen, um sie nochmal zu zählen.');
-      } else { choosing = true; showHits([r.sure], 'Erkannt – antippen zum Eintragen.'); }
-    } else if (game === 'mtg' && r.name && !fastOn()) {
-      lock = { name: r.name, list: r.list, tries: 0 };
-      drawZones();
-      showHits(r.list, 'Name erkannt: ' + r.name.label + ' (' + r.list.length + ' Editionen). Jetzt Schritt 2: mit der Kamera nah an Set-Kürzel und Nummer unten links, bis sie im grünen Kasten liegen – oder hier die Edition antippen.');
-      status('Schritt 2 von 2: „' + r.name.label + '“ – jetzt Set-Kürzel + Nummer in den Kasten halten');
-      if ($('optSound').checked) try { navigator.vibrate?.(40); } catch {}
-    } else {
-      choosing = true;
-      showHits(r.list, game === 'mtg' ? 'Welche Edition? Das Set-Symbol steht rechts in der Kartenmitte.' : 'Mehrere Editionen haben diese Nummer – welche ist es?');
-      status('Bitte unten auswählen.');
-      $('hits').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
+    act(r);
+  }
+}
+/* was mit einem Ergebnis passiert (live nach zweimal gleich, beim Foto sofort) */
+function act(r, photo) {
+  if (r.sure) {
+    if (r.sure.uid === addedUid && !photo) { status('Schon eingetragen – nächste Karte.'); return; }
+    if ($('optAuto').checked) {
+      addCard(r.sure); addedUid = r.sure.uid; flash();
+      status('Eingetragen! Nächste Karte – oder dieselbe kurz rausnehmen, um sie nochmal zu zählen.');
+    } else { choosing = true; showHits([r.sure], 'Erkannt – antippen zum Eintragen.'); }
+  } else if (game === 'mtg' && r.name && !fastOn()) {
+    lock = { name: r.name, list: r.list, tries: 0 };
+    drawZones();
+    showHits(r.list, 'Name erkannt: ' + r.name.label + ' (' + r.list.length + ' Editionen). Jetzt Schritt 2: mit der Kamera nah an Set-Kürzel und Nummer unten links, bis sie im grünen Kasten liegen – oder hier die Edition antippen.');
+    status('Schritt 2 von 2: „' + r.name.label + '“ – jetzt Set-Kürzel + Nummer in den Kasten halten');
+    if ($('optSound').checked) try { navigator.vibrate?.(40); } catch {}
+  } else {
+    choosing = true;
+    showHits(r.list, game === 'mtg' ? 'Welche Edition? Das Set-Symbol steht rechts in der Kartenmitte.' : 'Mehrere Editionen haben diese Nummer – welche ist es?');
+    status('Bitte unten auswählen.');
+    $('hits').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 }
 /* Name steht fest: nur noch Set-Kürzel + Nummer im Kasten lesen und den passenden Druck auswählen */
 const LOCKZONE = [.04, .36, .92, .28, 'code'];
 async function lockStep() {
-  const L = lock, w = await getOCR('mtg');
+  const L = lock, w = await getOCR('code');
   await w.setParameters({ tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/•· ', tessedit_pageseg_mode: '11' });
   const cv = await grab(LOCKZONE);
   const { data } = await w.recognize(cv);
@@ -1134,6 +1150,30 @@ async function lockStep() {
     prevKey = h.uid; same = 2;
   } else { cycle++; } if (m.length !== 1) status('Schritt 2 von 2: ' + (code ? 'Set ' + code + ' erkannt – Nummer noch nicht lesbar' : '„' + L.name.label + '“ – Set-Kürzel + Nummer in den Kasten halten'));
 }
+/* Foto: aktuelles Bild einfrieren und gründlich auswerten (beide Aufbereitungen) */
+let photoBusy = false;
+async function takePhoto() {
+  if (!scanning || photoBusy) return;
+  const v = $('video'); if (!v.videoWidth) return;
+  photoBusy = true; choosing = false; showHits([]);
+  const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0);
+  const fz = $('freeze'); fz.width = c.width; fz.height = c.height; fz.getContext('2d').drawImage(c, 0, 0); fz.style.transform = v.style.transform; fz.hidden = false;
+  if ($('optSound').checked) try { navigator.vibrate?.(30); } catch {}
+  status('Foto wird ausgewertet …');
+  still = c;
+  try {
+    if (lock) { await lockStep(); if (lock) { const keep = cycle; cycle = keep + 1; await lockStep(); } }
+    else {
+      let r = null;
+      for (const m of [0, 1]) { cycle = m; r = await recognizeFrame(); if (!r) break; showLive(r); if (r.sure || r.list.length) break; }
+      if (r) { if (r.lang) lastLang = r.lang; if (r.sure || r.list.length) act(r, true); else status('Auf dem Foto nichts erkannt – näher ran, Licht an oder anders halten.'); }
+    }
+  } catch { status('Foto konnte nicht ausgewertet werden.'); }
+  finally { still = null; photoBusy = false; prevKey = ''; same = 0; setTimeout(() => { $('freeze').hidden = true; }, 700); }
+}
+$('btnPhoto').addEventListener('click', takePhoto);
+try { if (localStorage.getItem('kb_livescan') === '0') $('optLiveScan').checked = false; } catch {}
+$('optLiveScan').addEventListener('change', () => { try { localStorage.setItem('kb_livescan', $('optLiveScan').checked ? '1' : '0'); } catch {} });
 function resetScan(quiet) {
   lock = null; choosing = false; prevKey = ''; same = 0; empty = 0;
   if (!quiet) addedUid = null;
@@ -1185,7 +1225,7 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '17 (13.12.2026)';
+const VERSION = '19 (13.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 /* Zurück-Wischen: erst Großansicht schließen, dann Reiter zurück, App erst beim zweiten Mal auf der Startseite verlassen */
 let backAt = 0;

@@ -57,6 +57,8 @@ header h1{font-size:22px;font-weight:800}
 .cam{touch-action:pan-y}
 .zoombar b{min-width:3em;text-align:end;font-size:14px}
 .cam video{transform-origin:50% 50%}
+.freeze{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform-origin:50% 50%}
+.cam .over .shot{min-width:84px;font-size:17px}
 .cam .over{position:absolute;inset:auto 0 0 0;padding:8px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
 .cam .over button{background:rgba(0,0,0,.6);color:#fff;backdrop-filter:blur(4px)}
 .cam .over .go{background:var(--main)}
@@ -205,6 +207,7 @@ body.deckon .deckbar{outline:2px solid var(--main)}
 <div class="page" id="pg-scan">
 <div class="cam" id="cam">
   <video id="video" playsinline muted></video>
+  <canvas id="freeze" class="freeze" hidden></canvas>
   <div class="guide" id="guide"><div id="zones"></div></div>
   <div class="status" id="status"></div>
   <div class="start" id="startBox">
@@ -215,6 +218,7 @@ body.deckon .deckbar{outline:2px solid var(--main)}
     </div>
   </div>
   <div class="over" id="over" hidden>
+    <button id="btnPhoto" class="go shot">Foto</button>
     <button id="btnReset">Neu scannen</button>
     <button id="btnPause">Pause</button>
     <button id="btnTorch" hidden>Licht</button>
@@ -244,6 +248,8 @@ body.deckon .deckbar{outline:2px solid var(--main)}
   <label class="check" id="fastRow" hidden><input type="checkbox" id="optFast"> <span>Schnellmodus Magic: nur Set-Kürzel + Nummer lesen <span class="muted">(für Karten ab 2014, etwa doppelt so schnell)</span></span></label>
   <label class="check"><input type="checkbox" id="optAuto" checked> Eindeutige Karten automatisch eintragen</label>
   <label class="check"><input type="checkbox" id="optSound" checked> Ton und Vibration beim Eintragen</label>
+  <label class="check"><input type="checkbox" id="optLiveScan" checked> Live mitlesen (aus: nur per Foto-Knopf – gut für ältere Handys)</label>
+  <label class="deckpick">Geschwindigkeit<select id="optSpeed"><option value="auto">Automatisch (Sparmodus bei langsamen Handys)</option><option value="spar">Sparmodus – für ältere Handys</option><option value="genau">Genau – volle Bildaufbereitung</option></select></label>
   <label class="check"><input type="checkbox" id="optLive" checked> Anzeigen, was die App liest</label>
   <label class="check"><input type="checkbox" id="optAutoLight" checked> Licht automatisch einschalten, wenn es zu dunkel ist</label>
   <label class="check"><input type="checkbox" id="optPrice" checked> Cardmarket-Preis beim Eintragen abrufen (braucht Internet)</label>
@@ -377,6 +383,6 @@ body.deckon .deckbar{outline:2px solid var(--main)}
 </nav>
 
 <script src="tess/tesseract.min.js"></script>
-<script src="app.js?v=17"></script>
+<script src="app.js?v=19"></script>
 </body>
 </html>
