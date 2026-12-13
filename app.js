@@ -460,7 +460,7 @@ $('btnNewDeck').addEventListener('click', () => {
 $('newDeck').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnNewDeck').click(); });
 function deckText(d) {
   return Object.values(d.cards).sort((a, b) => String(a.name).localeCompare(String(b.name), 'de'))
-    .map(c => game === 'mtg' ? `${c.anzahl} ${c.name_en || c.name} (${c.setcode}) ${c.nummer}` : `${c.anzahl} ${c.name} ${c.setcode || ''} ${c.nummer}`.replace(/\s+/g, ' ')).join('\n');
+    .map(c => game === 'mtg' ? (c.setcode ? `${c.anzahl} ${c.name_en || c.name} (${c.setcode}) ${c.nummer}` : `${c.anzahl} ${c.name_en || c.name}`) : `${c.anzahl} ${c.name} ${c.setcode || ''} ${c.nummer}`.replace(/\s+/g, ' ')).join('\n');
 }
 function renderDecks() {
   const act = $('optDeck').value, C = coll();
@@ -470,9 +470,9 @@ function renderDecks() {
     return `<div class="deck${d.id === act ? ' active' : ''}" data-d="${esc(d.id)}">
       <h3><span>${esc(d.name)}${d.id === act ? '<span class="tag">wird befüllt</span>' : ''}</span><small>${n} Karten · ${cs.length} verschiedene${dv ? ' · ' + eur(dv) : ''}</small></h3>
       ${cs.sort((a, b) => String(a[1].name).localeCompare(String(b[1].name), 'de')).map(([k, c]) => `<div class="card" data-k="${esc(k)}"><span class="nr">${esc(c.anzahl)}×</span>
-        <span><span class="nm">${esc(c.name)}</span><br><span class="muted">${esc([c.setcode, c.nummer].filter(Boolean).join(' '))}${C[k] ? '' : ' · nicht mehr in der Sammlung'}</span></span>
+        <span><span class="nm">${esc(c.name)}</span><br><span class="muted">${esc([c.setcode, c.nummer].filter(Boolean).join(' '))}</span> ${ownTag(k, c)}</span>
         <span class="step"><button data-x="-1" aria-label="eine weniger im Deck">−</button><button data-x="1" aria-label="eine mehr im Deck">+</button></span></div>`).join('') || '<p class="muted">Noch leer. Wähl oben bei „Eintragen in“ dieses Deck und scanne los, oder tipp in der Sammlung auf „→ Deck“.</p>'}
-      <div class="row">${d.id === act ? '' : '<button data-x="use">Dieses Deck befüllen</button>'}<button data-x="copy">Deckliste kopieren</button><button data-x="ren">Umbenennen</button><button class="del" data-x="del">Deck löschen</button></div>
+      <div class="row">${d.id === act ? '' : '<button data-x="use">Dieses Deck befüllen</button>'}<button data-x="copy">Deckliste kopieren</button><button data-x="miss">Fehlende kopieren</button><button data-x="ren">Umbenennen</button><button class="del" data-x="del">Deck löschen</button></div>
     </div>`;
   }).join('') || '<p class="muted">Noch keine Decks.</p>';
 }
@@ -489,6 +489,11 @@ $('decks').addEventListener('click', async e => {
     persistDecks(); renderDecks(); return;
   }
   if (x === 'use') { $('optDeck').value = d.id; $('optDeck').dispatchEvent(new Event('change')); showPage('scan'); }
+  if (x === 'miss') {
+    const txt = Object.entries(d.cards).map(([k, c]) => [c, c.anzahl - ownedFor(k, c)]).filter(([, n]) => n > 0).map(([c, n]) => n + ' ' + (game === 'mtg' ? (c.name_en || c.name) : c.name)).join('\n');
+    try { await navigator.clipboard.writeText(txt || '(nichts fehlt)'); b.textContent = txt ? 'Kopiert ✓' : 'Nichts fehlt 🎉'; } catch { b.textContent = 'Kopieren blockiert'; }
+    setTimeout(() => b.textContent = 'Fehlende kopieren', 1800); return;
+  }
   if (x === 'copy') { try { await navigator.clipboard.writeText(deckText(d)); b.textContent = 'Kopiert ✓'; } catch { b.textContent = 'Kopieren blockiert'; } setTimeout(() => b.textContent = 'Deckliste kopieren', 1500); }
   if (x === 'ren') {
     const inp = document.createElement('input'); inp.value = d.name; inp.setAttribute('aria-label', 'Neuer Deckname');
@@ -501,8 +506,116 @@ $('decks').addEventListener('click', async e => {
     DECKS[game] = decks().filter(y => y !== d); persistDecks(); fillDeckPick(); renderDecks(); renderColl();
   }
 });
+/* Besitz einer Deckkarte: bei gescannten Karten genau dieser Druck, bei Deckbau-Karten jede Ausgabe mit gleichem Namen */
+function ownedFor(k, c) {
+  const C = coll(); if (C[k]) return C[k].anzahl || 0;
+  if (!c.name_en) return 0;
+  return Object.values(C).filter(x => x.name_en === c.name_en).reduce((s, x) => s + (+x.anzahl || 0), 0);
+}
+function ownTag(k, c) {
+  const n = ownedFor(k, c);
+  return n >= c.anzahl ? `<span class="own2">✓ ${n}× in der Sammlung</span>` : `<span class="miss2">fehlt${n ? ' (' + n + ' von ' + c.anzahl + ' da)' : ''}</span>`;
+}
 /* wie viele Exemplare einer Karte stecken mindestens in einem Deck */
 function deckNeed(k) { return Math.max(0, ...decks().map(d => d.cards[k]?.anzahl || 0)); }
+
+/* ================= Deckbuilder (Magic) ================= */
+let ORA = null, oraLoading = null, bOpen = 20;
+const FMT_DE = { standard: 'Standard', pioneer: 'Pioneer', modern: 'Modern', legacy: 'Legacy', vintage: 'Vintage', commander: 'Commander', pauper: 'Pauper', brawl: 'Brawl' };
+async function loadOracle() {
+  if (ORA) return ORA;
+  if (!oraLoading) oraLoading = (async () => {
+    await loadDB('mtg');
+    $('bCount').textContent = 'Lade Regeltexte (ca. 3 MB, nur beim ersten Mal) …';
+    const j = await (await fetch('data/magic_oracle.json')).json();
+    const N = DB.mtg.names;
+    ORA = { fmt: j.fmt, list: j.o.map((o, i) => ({ i, en: N[i].en, de: N[i].de, cost: o[0], cmc: o[1], col: o[2], id: o[3], tEn: o[4], tDe: o[5], xEn: o[6], xDe: o[7], pt: o[8], leg: o[9],
+      hay: (N[i].en + ' ' + N[i].de + ' ' + o[4] + ' ' + o[5] + ' ' + o[6] + ' ' + o[7]).toLowerCase() })).filter(c => c.tEn) };
+    $('bFmt').innerHTML = '<option value="">alle</option>' + ORA.fmt.map((f, b) => `<option value="${b}">${FMT_DE[f] || f}</option>`).join('');
+    return ORA;
+  })();
+  try { return await oraLoading; } catch (e) { oraLoading = null; throw e; }
+}
+function symHTML(cost) {
+  return String(cost || '').replace(/\{([^}]+)\}/g, (_, t) => {
+    const k = t.replace('/', '');
+    const cls = /^[WUBRGC]$/.test(t) ? 's' + t : /[WUBRG]/.test(t) ? 's' + t.match(/[WUBRG]/)[0] : 'sC';
+    return `<span class="sym ${cls}" title="${esc(t)}">${esc(k.length > 2 ? k.slice(0, 2) : k)}</span>`;
+  });
+}
+function fillBDeck() {
+  const v = $('bDeck').value;
+  $('bDeck').innerHTML = decks().length ? decks().map(d => `<option value="${esc(d.id)}">Deck „${esc(d.name)}“</option>`).join('') : '<option value="">– erst im Reiter Decks ein Deck anlegen –</option>';
+  if (decks().some(d => d.id === v)) $('bDeck').value = v; else if (activeDeck()) $('bDeck').value = activeDeck().id;
+}
+async function openBuilder() {
+  const mtg = game === 'mtg';
+  $('bForm').hidden = !mtg; $('bList').hidden = !mtg;
+  $('bNote').textContent = mtg ? 'Karten nach Stichworten, Typ, Manawert und Farben suchen und in ein Deck legen. Karten, die du nicht besitzt, werden im Deck als „fehlt“ markiert.' : 'Der Deckbuilder gibt es bisher für Magic. Oben auf „Magic“ umschalten.';
+  if (!mtg) return;
+  fillBDeck();
+  try { await loadOracle(); runBuild(); } catch { $('bCount').textContent = 'Regeltexte konnten nicht geladen werden (Internet beim ersten Mal nötig).'; }
+}
+const selC = () => [...document.querySelectorAll('#bColors [aria-pressed=true]')].map(b => b.dataset.c);
+const selM = () => [...document.querySelectorAll('#bCmc [aria-pressed=true]')].map(b => +b.dataset.v);
+for (const b of document.querySelectorAll('#bColors button, #bCmc button')) b.addEventListener('click', () => { b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'); bOpen = 20; runBuild(); });
+let bt;
+for (const id of ['bText', 'bSub']) $(id).addEventListener('input', () => { clearTimeout(bt); bt = setTimeout(() => { bOpen = 20; runBuild(); }, 250); });
+for (const id of ['bType', 'bCMode', 'bFmt', 'bSort', 'bOwned']) $(id).addEventListener('change', () => { bOpen = 20; runBuild(); });
+$('bReset').addEventListener('click', () => {
+  $('bText').value = ''; $('bSub').value = ''; $('bType').value = ''; $('bFmt').value = ''; $('bOwned').checked = false; $('bCMode').value = 'any';
+  for (const b of document.querySelectorAll('#bColors button, #bCmc button')) b.setAttribute('aria-pressed', 'false');
+  bOpen = 20; runBuild();
+});
+let bRes = [];
+function runBuild() {
+  if (!ORA || game !== 'mtg') return;
+  const words = $('bText').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const sub = $('bSub').value.trim().toLowerCase(), type = $('bType').value, cols = selC(), mode = $('bCMode').value, cm = selM();
+  const fmt = $('bFmt').value, owned = $('bOwned').checked;
+  const own = owned ? new Set(Object.values(coll('mtg')).map(c => c.name_en)) : null;
+  const typeParts = type ? type.split(' ') : [];
+  bRes = ORA.list.filter(c => {
+    if (words.length && !words.every(w => c.hay.includes(w))) return false;
+    if (typeParts.length && !typeParts.every(t => c.tEn.includes(t))) return false;
+    if (sub && !(c.tEn.toLowerCase().includes(sub) || c.tDe.toLowerCase().includes(sub))) return false;
+    if (cm.length && !cm.some(v => v === 7 ? c.cmc >= 7 : Math.floor(c.cmc) === v)) return false;
+    if (fmt !== '' && !(c.leg & (1 << +fmt))) return false;
+    if (own && !own.has(c.en)) return false;
+    if (cols.length) {
+      const want = cols.filter(x => x !== 'C'), colorless = cols.includes('C');
+      const cc = mode === 'id' ? c.id : c.col;
+      if (mode === 'any') { if (!(want.some(x => cc.includes(x)) || (colorless && !cc))) return false; }
+      else if (mode === 'all') { if (!want.every(x => cc.includes(x)) || (colorless && cc)) return false; }
+      else if (mode === 'exact') { if (cc.length !== want.length || !want.every(x => cc.includes(x))) return false; }
+      else if (mode === 'id') { if (![...cc].every(x => want.includes(x))) return false; }
+    }
+    return true;
+  });
+  bRes.sort($('bSort').value === 'name' ? (a, b) => (a.de || a.en).localeCompare(b.de || b.en, 'de') : (a, b) => a.cmc - b.cmc || (a.de || a.en).localeCompare(b.de || b.en, 'de'));
+  $('bCount').textContent = bRes.length.toLocaleString('de-DE') + ' Karten gefunden';
+  const C = Object.values(coll('mtg')), d = decks().find(x => x.id === $('bDeck').value);
+  $('bList').innerHTML = bRes.slice(0, bOpen).map((c, i) => {
+    const have = C.filter(x => x.name_en === c.en).reduce((s, x) => s + (+x.anzahl || 0), 0);
+    const inDeck = d?.cards['n:' + c.en]?.anzahl || 0;
+    const nm = c.de || c.en, txt = c.xDe || c.xEn, tl = c.tDe || c.tEn;
+    return `<div class="bcard"><div class="top"><span><span class="nm">${esc(nm)}</span>${c.de && c.de !== c.en ? ' <span class="muted">(' + esc(c.en) + ')</span>' : ''}</span><span>${symHTML(c.cost)}</span></div>
+      <div class="tl">${esc(tl)}${c.pt ? ' · ' + esc(c.pt) : ''}</div>
+      ${txt ? `<div class="tx">${esc(txt)}</div>` : ''}
+      <div class="acts">${have ? `<span class="own2">${have}× in der Sammlung</span>` : '<span class="muted">nicht in der Sammlung</span>'}
+        ${d ? `<button class="go" data-b="${i}">+ ins Deck${inDeck ? ' (' + inDeck + ')' : ''}</button>` : ''}</div></div>`;
+  }).join('') + (bRes.length > bOpen ? `<button id="bMore">Weitere ${Math.min(40, bRes.length - bOpen)} zeigen</button>` : '');
+}
+$('bList').addEventListener('click', e => {
+  if (e.target.id === 'bMore') { bOpen += 40; runBuild(); return; }
+  const t = e.target.closest('.tx'); if (t) { t.classList.toggle('open'); return; }
+  const b = e.target.closest('[data-b]'); if (!b) return;
+  const c = bRes[+b.dataset.b], d = decks().find(x => x.id === $('bDeck').value); if (!c || !d) return;
+  deckAdd(d, 'n:' + c.en, { name: c.de || c.en, name_en: c.en, setcode: '', nummer: '', edition: '' });
+  persistDecks(); renderDecks(); fillDeckPick();
+  const n = d.cards['n:' + c.en].anzahl; b.textContent = '+ ins Deck (' + n + ')';
+});
+$('bDeck').addEventListener('change', runBuild);
 
 /* Sichern / Laden / Tabelle */
 $('btnExport').addEventListener('click', () => {
@@ -785,10 +898,11 @@ function flash() { $('guide').classList.add('hit'); setTimeout(() => $('guide').
 let curPage = 'scan';
 function showPage(pg) {
   curPage = pg;
-  for (const id of ['scan', 'coll', 'decks']) $('pg-' + id).hidden = id !== pg;
+  for (const id of ['scan', 'coll', 'decks', 'build']) $('pg-' + id).hidden = id !== pg;
   for (const b of document.querySelectorAll('nav.bottom button')) b.setAttribute('aria-pressed', b.dataset.pg === pg);
   if (pg === 'coll') renderColl();
   if (pg === 'decks') renderDecks();
+  if (pg === 'build') openBuilder();
   window.scrollTo(0, 0);
 }
 for (const b of document.querySelectorAll('nav.bottom button')) b.addEventListener('click', () => showPage(b.dataset.pg));
@@ -811,6 +925,7 @@ async function setGame(g) {
     $('find').disabled = false;
     $('dbInfo').textContent = 'Datenbank: ' + D.count.toLocaleString('de-DE') + (g === 'mtg' ? ' Drucke' : ' Karten') + ' aus ' + D.sets.length + ' Editionen.';
     if (!$('viewSet').hidden) { fillSetPick(); renderSetView(); }
+    if (curPage === 'build') openBuilder();
     if (scanning) { status('Texterkennung wird geladen …'); await getOCR(g); }
   } catch { $('dbInfo').textContent = 'Datenbank konnte nicht geladen werden.'; }
 }
@@ -818,7 +933,7 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '9 (13.12.2026)';
+const VERSION = '10 (13.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 if ('serviceWorker' in navigator) {
   const had = !!navigator.serviceWorker.controller;

@@ -1,5 +1,5 @@
 // Offline-Speicher: alles einmal laden, danach aus dem Cache
-const V = 'ks-v9';
+const V = 'ks-v10';
 const FILES = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
   'data/pokemon.json', 'data/magic.json', 'tess/tesseract.min.js', 'tess/worker.min.js',
   'tess/core/tesseract-core-lstm.wasm.js', 'tess/core/tesseract-core-simd-lstm.wasm.js',
@@ -15,6 +15,10 @@ self.addEventListener('fetch', e => {
     e.respondWith(fetch(e.request).then(r => { const c = r.clone(); caches.open(V).then(k => k.put(e.request, c)); return r; })
       .catch(() => caches.match(e.request, { ignoreSearch: true })));
   } else {
-    e.respondWith(caches.match(e.request, { ignoreSearch: true }).then(r => r || fetch(e.request)));
+    // übrige Dateien: aus dem Cache, sonst laden und für offline merken (z. B. Regeltexte)
+    e.respondWith(caches.match(e.request, { ignoreSearch: true }).then(r => r || fetch(e.request).then(res => {
+      if (res.ok && u.origin === location.origin) { const c = res.clone(); caches.open(V).then(k => k.put(e.request, c)); }
+      return res;
+    })));
   }
 });
