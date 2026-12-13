@@ -22,8 +22,9 @@ const GAMES = {
     vars: ['Normal', 'Foil', 'Etched Foil'],
     ocrLangs: ['deu', 'eng'],
     store: 'kb_mtg',
-    zones: [[.04, .03, .74, .085, 'title'], [.02, .885, .6, .1, 'code']],
-    hint: 'Name oben und Set-Kürzel unten links müssen im Rahmen gut lesbar sein.'
+    zones: [[.03, .02, .94, .2, 'title'], [.02, .78, .78, .2, 'code']],
+    fastZones: [[.02, .74, .82, .24, 'code']],
+    hint: 'Name oben und Set-Kürzel/Nummer unten in die Kästen halten.'
   }
 };
 let game = 'pkmn';
@@ -477,12 +478,12 @@ async function getOCR(g) {
   OCR[g] = Tesseract.createWorker(GAMES[g].ocrLangs, 1, { workerPath: base + 'worker.min.js', corePath: base + 'core/', langPath: base + 'lang', workerBlobURL: false, gzip: true });
   try { return await OCR[g]; } catch (e) { delete OCR[g]; throw e; }
 }
-function prep(canvas) {
+function prep(canvas, mayInvert = true) {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const id = ctx.getImageData(0, 0, canvas.width, canvas.height), d = id.data, hist = new Uint32Array(256);
   let sum = 0;
   for (let i = 0; i < d.length; i += 4) { const y = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000 | 0; d[i] = y; hist[y]++; sum += y; }
-  const n = d.length / 4, inv = sum / n < 110;
+  const n = d.length / 4, inv = mayInvert && sum / n < 110;
   let lo = 0, hi = 255, acc = 0;
   for (; lo < 255 && (acc += hist[lo]) < n * .02; lo++);
   acc = 0; for (; hi > 0 && (acc += hist[hi]) < n * .02; hi--);
@@ -506,22 +507,24 @@ function grab(zone) {
   c.width = Math.round(sw * k); c.height = Math.round(sh * k);
   const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high';
   x.drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
-  return prep(c);
+  return prep(c, zone[4] !== 'title');
 }
+/* leere Liste setzt Tesseract NICHT zurück – darum alle erlaubten Zeichen ausdrücklich */
+const TEXT_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzÄÖÜäöüßÉéÈèÊêÀàÂâÇçÑñÓóÚúÍíÆæ0123456789 ,.\'’-:!?&/';
 const ZLABEL = { title: 'Name', code: 'Nummer / Set' };
 const hint = () => fastOn() ? 'Set-Kürzel und Nummer unten links müssen im Rahmen gut lesbar sein.' : G().hint;
 const fastOn = () => game === 'mtg' && $('optFast').checked;
-const activeZones = (g = game) => GAMES[g].zones.filter(z => !(g === 'mtg' && $('optFast').checked && z[4] === 'title'));
+const activeZones = (g = game) => (g === 'mtg' && $('optFast').checked) ? GAMES.mtg.fastZones : GAMES[g].zones;
 function drawZones() {
-  if (lock) { const z = LOCKZONE; $('zones').innerHTML = `<div class="zone big" style="left:${z[0] * 100}%;top:${z[1] * 100}%;width:${z[2] * 100}%;height:${z[3] * 100}%"><span>Set-Kürzel + Nummer hier hinein</span></div>`; return; }
-  $('zones').innerHTML = activeZones().map((z, i) => `<div class="zone" id="z${i}" style="left:${z[0] * 100}%;top:${z[1] * 100}%;width:${z[2] * 100}%;height:${z[3] * 100}%"><span>${ZLABEL[z[4]]}</span></div>`).join('');
+  if (lock) { const z = LOCKZONE; $('zones').innerHTML = `<div class="zone big" style="left:${z[0] * 100}%;top:${z[1] * 100}%;width:${z[2] * 100}%;height:${z[3] * 100}%"><span>Schritt 2: Set-Kürzel + Nummer hier hinein</span></div>`; return; }
+  $('zones').innerHTML = activeZones().map((z, i) => `<div class="zone" id="z${i}" style="left:${z[0] * 100}%;top:${z[1] * 100}%;width:${z[2] * 100}%;height:${z[3] * 100}%"><span>${game === 'mtg' ? (z[4] === 'title' ? 'Name' : 'Set-Kürzel + Nummer') : ZLABEL[z[4]]}</span></div>`).join('');
 }
 async function recognizeFrame() {
   const g = game, w = await getOCR(g), texts = { title: '', code: '' }, shots = [];
   for (const z of activeZones(g)) {
     await w.setParameters(z[4] === 'code'
       ? { tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/•· ', tessedit_pageseg_mode: '11' }
-      : { tessedit_char_whitelist: '', tessedit_pageseg_mode: '7' });
+      : { tessedit_char_whitelist: TEXT_CHARS, tessedit_pageseg_mode: z[3] > .15 ? '6' : '7' });
     const cv = grab(z);
     const { data } = await w.recognize(cv);
     texts[z[4]] += '\n' + data.text;
@@ -606,8 +609,9 @@ async function loop() {
     } else if (game === 'mtg' && r.name && !fastOn()) {
       lock = { name: r.name, list: r.list, tries: 0 };
       drawZones();
-      showHits(r.list, 'Name erkannt: ' + r.name.label + ' (' + r.list.length + ' Editionen). Geh jetzt mit der Kamera näher an Set-Kürzel und Nummer unten links – oder tipp die Edition an.');
-      status('„' + r.name.label + '“ erkannt – jetzt Set-Kürzel + Nummer in den Kasten halten');
+      showHits(r.list, 'Name erkannt: ' + r.name.label + ' (' + r.list.length + ' Editionen). Jetzt Schritt 2: mit der Kamera nah an Set-Kürzel und Nummer unten links, bis sie im grünen Kasten liegen – oder hier die Edition antippen.');
+      status('Schritt 2 von 2: „' + r.name.label + '“ – jetzt Set-Kürzel + Nummer in den Kasten halten');
+      if ($('optSound').checked) try { navigator.vibrate?.(40); } catch {}
     } else {
       choosing = true;
       showHits(r.list, game === 'mtg' ? 'Welche Edition? Das Set-Symbol steht rechts in der Kartenmitte.' : 'Mehrere Editionen haben diese Nummer – welche ist es?');
@@ -639,7 +643,7 @@ async function lockStep() {
     if ($('optAuto').checked) { addCard(h); addedUid = h.uid; flash(); status('Eingetragen! Nächste Karte.'); }
     else { choosing = true; showHits([h], 'Gefunden – antippen zum Eintragen.'); $('hits').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
     prevKey = h.uid; same = 2;
-  } else status(code ? 'Set ' + code + ' erkannt – Nummer noch nicht lesbar' : '„' + L.name.label + '“ – Set-Kürzel + Nummer in den Kasten halten');
+  } else status('Schritt 2 von 2: ' + (code ? 'Set ' + code + ' erkannt – Nummer noch nicht lesbar' : '„' + L.name.label + '“ – Set-Kürzel + Nummer in den Kasten halten'));
 }
 function resetScan(quiet) {
   lock = null; choosing = false; prevKey = ''; same = 0; empty = 0;
@@ -670,6 +674,7 @@ function fillOpts() {
 }
 async function setGame(g) {
   game = g; document.body.dataset.game = g;
+  try { localStorage.setItem('kb_game', g); } catch {}
   for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-pressed', b.dataset.game === g);
   $('fastRow').hidden = g !== 'mtg';
   lock = null; fillOpts(); let dk = ''; try { dk = localStorage.getItem('kb_deck_' + g) || ''; } catch {} fillDeckPick(dk); renderDecks(); drawZones(); showHits([]); choosing = false; addedUid = null; prevKey = ''; $('found').innerHTML = ''; $('find').value = '';
@@ -682,13 +687,12 @@ async function setGame(g) {
     if (!$('viewSet').hidden) { fillSetPick(); renderSetView(); }
     if (scanning) { status('Texterkennung wird geladen …'); await getOCR(g); }
   } catch { $('dbInfo').textContent = 'Datenbank konnte nicht geladen werden.'; }
-  try { localStorage.setItem('kb_game', g); } catch {}
 }
 for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('click', () => setGame(b.dataset.game));
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '6 (13.12.2026)';
+const VERSION = '7 (13.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 if ('serviceWorker' in navigator) {
   const had = !!navigator.serviceWorker.controller;
