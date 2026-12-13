@@ -6,7 +6,7 @@ const today = () => new Date().toLocaleDateString('sv');
 const nowTime = () => new Date().toTimeString().slice(0, 5);
 const fmtD = d => d ? new Date(d + 'T12:00').toLocaleDateString('de-DE') : '';
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const VERSION = '2 (13.12.2026)';
+const VERSION = '3 (13.12.2026)';
 
 const STATUS = { pflege: 'In Pflege', ausgewildert: 'Ausgewildert', vermittelt: 'Vermittelt', weitergegeben: 'Weitergegeben', verstorben: 'Verstorben' };
 const FINDINGS = ['Fäden/Schnüre am Fuß', 'Fußverletzung', 'Flügelverletzung', 'Knochenbruch', 'Kollision/Anprall', 'Katze/Greifvogel', 'Paramyxo (PMV)', 'Trichomonaden (Gelber Knopf)', 'Kokzidien', 'Würmer', 'Salmonellen', 'Unterernährt/geschwächt', 'Nestling/Jungvogel', 'Augenproblem', 'Milben/Gefieder', 'Vergiftungsverdacht'];
@@ -58,6 +58,7 @@ async function toggleGiven(c, m, t, on) {
 /* ================= Seiten ================= */
 let cur = 'heute', openId = null;
 function show(pg, fromHistory) {
+  if (pg !== 'akte') freshId = null;
   if (!fromHistory && pg !== cur) try { history.pushState({ pg, id: openId }, ''); } catch {}
   cur = pg;
   for (const id of ['heute', 'akten', 'akte', 'vorlagen', 'daten']) $('pg-' + id).hidden = id !== pg;
@@ -144,6 +145,7 @@ async function newCase() {
   const c = { id: uid(), nr: (pre ? pre + '-' : '') + y + '-' + String((nums.length ? Math.max(...nums) : 0) + 1).padStart(3, '0'), name: '', ring: '', sex: 'unbekannt', age: 'unbekannt', color: '',
     admitted: today(), admittedTime: nowTime(), foundPlace: '', foundLat: null, foundLon: null, foundCircumstances: '', finder: { name: '', phone: '', mail: '', note: '' },
     findings: [], findingsText: '', vet: { name: '', date: '', diagnosis: '' }, status: 'pflege', outDate: '', outNote: '', notes: '', weights: [], meds: [], log: [], created: Date.now() };
+  freshId = c.id;
   await saveCase(c); await load();
   openCase(c.id);
   toast('Neue Akte ' + c.nr + ' angelegt.');
@@ -151,6 +153,7 @@ async function newCase() {
 
 /* ================= Akte ================= */
 async function openCase(id, fromHistory) {
+  if (!fromHistory) { if (freshId !== id) freshId = null; delete secState[id]; }
   openId = id;
   const c = CASES.find(x => x.id === id); if (!c) return show('akten');
   if (!fromHistory) try { history.pushState({ pg: 'akte', id }, ''); } catch {}
@@ -168,6 +171,25 @@ function get(o, path) { return path.split('.').reduce((a, k) => a?.[k], o) ?? ''
 function set(o, path, v) { const ks = path.split('.'), last = ks.pop(); const t = ks.reduce((a, k) => a[k] = a[k] || {}, o); t[last] = v; }
 let curCase = null;
 
+/* Abschnitte der Akte: neue Akte alles offen, später nur Behandlung und Tagebuch */
+const secState = {}; let freshId = null;
+const SEC_DEFAULT = ['meds', 'log'];
+function secO(c, k) { const st = secState[c.id]?.[k]; const open = st ?? (c.id === freshId || SEC_DEFAULT.includes(k)); return open ? ' open' : ''; }
+function secHint(c, k, ws, photos) {
+  const sex = c.sex && c.sex !== 'unbekannt' ? c.sex : '';
+  switch (k) {
+    case 'taube': return [c.ring, sex, c.color].filter(Boolean).join(' · ');
+    case 'fund': return [fmtD(c.admitted), c.foundPlace].filter(Boolean).join(' · ');
+    case 'finder': return c.finder?.name || '';
+    case 'befund': return (c.findings || []).join(', ') || c.vet?.diagnosis || '';
+    case 'meds': { const n = (c.meds || []).filter(m => medActive(m)).length; return n ? n + ' laufend' : ''; }
+    case 'gewicht': return ws.length ? ws[ws.length - 1].g + ' g am ' + fmtD(ws[ws.length - 1].d) : '';
+    case 'log': return (c.log || []).length ? (c.log.length + ' Einträge') : '';
+    case 'fotos': return photos.length ? photos.length + ' Fotos' : '';
+    case 'status': return STATUS[c.status] || '';
+    default: return '';
+  }
+}
 async function renderCase(c) {
   curCase = c;
   const photos = (await photosOf(c.id)).sort((a, b) => a.created - b.created);
@@ -179,34 +201,9 @@ async function renderCase(c) {
     <div><h2 style="font-size:24px">${esc(c.name || 'ohne Namen')}</h2><div class="muted">${esc(c.nr)} · aufgenommen ${esc(fmtD(c.admitted))}</div>
       <div class="row" style="margin-top:6px"><span class="badge b-${esc(c.status)}">${esc(STATUS[c.status])}</span>${ws.length ? `<span class="badge">${esc(ws[ws.length - 1].g)} g</span>` : ''}</div></div>
   </div>
+  <div class="row" style="justify-content:flex-end;margin:8px 0 -4px"><button id="allOpen" class="small">Alle Abschnitte auf/zu</button></div>
 
-  <div class="box"><h3>Taube</h3><div class="grid2">
-    ${inp('name', 'Name / Rufname')}${inp('nr', 'Fallnummer')}
-    ${inp('ring', 'Ringnummer')}${inp('color', 'Farbe / Merkmale')}
-    ${sel('sex', 'Geschlecht', SEX.map(x => [x, x]))}${sel('age', 'Alter', AGE.map(x => [x, x]))}
-  </div></div>
-
-  <div class="box"><h3>Fund</h3><div class="grid2">
-    ${inp('admitted', 'Aufnahmedatum', 'date')}${inp('admittedTime', 'Uhrzeit', 'time')}
-    ${inp('foundPlace', 'Fundort (Adresse/Beschreibung)', 'text', ' class="wide"')}
-    ${area('foundCircumstances', 'Fundumstände', ' class="wide"')}
-  </div>
-  <div class="row"><button id="btnGeo">📍 Aktuellen Standort übernehmen</button>${map ? `<a href="${esc(map)}" target="_blank" rel="noopener">Auf Karte zeigen ↗</a>` : ''}</div></div>
-
-  <div class="box"><h3>Finder / Abgabe durch</h3><div class="grid2">
-    ${inp('finder.name', 'Name')}${inp('finder.phone', 'Telefon', 'tel')}
-    ${inp('finder.mail', 'E-Mail', 'email')}${inp('finder.note', 'Notiz (z. B. möchte Rückmeldung)')}
-  </div>${c.finder?.phone ? `<p class="muted">Anrufen: <a href="tel:${esc(c.finder.phone.replace(/[^\d+]/g, ''))}">${esc(c.finder.phone)}</a></p>` : ''}</div>
-
-  <div class="box"><h3>Befund bei Aufnahme</h3>
-    <div class="row" style="margin:0 0 12px"><select id="dPreset" style="flex:1 1 14em"><option value="">Behandlungsplan nach Krankheit …</option>${P.diseases.slice().sort((a, b) => a.name.localeCompare(b.name, 'de')).map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('')}</select><button class="acc" id="dApply">Übernehmen</button></div>
-    <div id="dInfo" class="medinfo" hidden></div>
-    <div class="chips" id="chips">${FINDINGS.map(f => `<label><input type="checkbox" value="${esc(f)}" ${(c.findings || []).includes(f) ? 'checked' : ''}>${esc(f)}</label>`).join('')}</div>
-    <div class="grid2" style="margin-top:10px">${area('findingsText', 'Befund ausführlich', ' class="wide"')}
-      ${inp('vet.name', 'Tierarzt / Praxis')}${inp('vet.date', 'Tierarzttermin', 'date')}
-      ${area('vet.diagnosis', 'Diagnose / Tierarzt-Befund', ' class="wide"')}</div></div>
-
-  <div class="box"><h3>Medikamente & Behandlung</h3>
+  <details class="box sec" data-sec="meds"${secO(c,'meds')}><summary><h3>Medikamente & Behandlung<small class="muted sechint">${secHint(c,'meds',ws,photos)}</small></h3></summary>
     <div class="list">${(c.meds || []).map(m => medHTML(m)).join('') || '<p class="muted">Noch keine Medikamente eingetragen.</p>'}</div>
     <details style="margin-top:10px"><summary style="cursor:pointer;font-weight:700">+ Medikament / Behandlung hinzufügen</summary>
       <label style="margin-top:10px">Aus Vorlage übernehmen<select id="mPreset"><option value="">– eigene Eingabe –</option>${P.meds.slice().sort((a, b) => a.name.localeCompare(b.name, 'de')).map(m => `<option value="${esc(m.id)}">${esc(m.name)}${m.rx ? ' (Rx)' : ''}</option>`).join('')}</select></label>
@@ -218,37 +215,63 @@ async function renderCase(c) {
         <label>Beginn<input id="mStart" type="date" value="${today()}"></label>
         <label>Dauer in Tagen (leer = ohne Ende)<input id="mDays" type="number" min="1" inputmode="numeric" placeholder="z. B. 7"></label>
         <label>Hinweis<input id="mNote" placeholder="z. B. mit Futter"></label>
-      </div><div class="row"><button class="acc" id="mAdd">Hinzufügen</button></div></details></div>
+      </div><div class="row"><button class="acc" id="mAdd">Hinzufügen</button></div></details></details>
 
-  <div class="box"><h3>Gewicht <span class="muted">${ws.length ? ws.length + ' Messungen' : ''}</span></h3>
+  <details class="box sec" data-sec="log"${secO(c,'log')}><summary><h3>Verlauf / Tagebuch<small class="muted sechint">${secHint(c,'log',ws,photos)}</small></h3></summary>
+    <div class="row"><textarea id="lT" placeholder="Was ist heute passiert? z. B. frisst selbstständig, Kot normal" style="flex:1 1 100%"></textarea><input id="lD" type="date" value="${today()}" style="flex:1 1 9em"><button class="acc" id="lAdd">Eintragen</button></div>
+    <div class="list">${(c.log || []).slice().sort((a, b) => b.d.localeCompare(a.d) || b.created - a.created).map(l => `<div class="li"><span><small>${esc(fmtD(l.d))}</small><br>${esc(l.t).replace(/\n/g, '<br>')}</span><button class="x" data-dl="${esc(l.id)}" aria-label="Eintrag löschen">✕</button></div>`).join('')}</div></details>
+
+  <details class="box sec" data-sec="gewicht"${secO(c,'gewicht')}><summary><h3>Gewicht <span class="muted">${ws.length ? ws.length + ' Messungen' : ''}</span><small class="muted sechint">${secHint(c,'gewicht',ws,photos)}</small></h3></summary>
     ${ws.length > 1 ? chartSVG(ws) : ''}
     <div class="row"><input id="wG" type="number" inputmode="decimal" min="1" placeholder="Gewicht in g" style="flex:1 1 8em"><input id="wD" type="date" value="${today()}" style="flex:1 1 9em"><button class="acc" id="wAdd">Eintragen</button></div>
-    <div class="list">${ws.slice().reverse().map(w => `<div class="li"><span><b>${esc(w.g)} g</b> <small>${esc(fmtD(w.d))}${w.t ? ' ' + esc(w.t) : ''}</small></span><button class="x" data-dw="${esc(w.id)}" aria-label="Messung löschen">✕</button></div>`).join('')}</div></div>
+    <div class="list">${ws.slice().reverse().map(w => `<div class="li"><span><b>${esc(w.g)} g</b> <small>${esc(fmtD(w.d))}${w.t ? ' ' + esc(w.t) : ''}</small></span><button class="x" data-dw="${esc(w.id)}" aria-label="Messung löschen">✕</button></div>`).join('')}</div></details>
 
-  <div class="box"><h3>Verlauf / Tagebuch</h3>
-    <div class="row"><textarea id="lT" placeholder="Was ist heute passiert? z. B. frisst selbstständig, Kot normal" style="flex:1 1 100%"></textarea><input id="lD" type="date" value="${today()}" style="flex:1 1 9em"><button class="acc" id="lAdd">Eintragen</button></div>
-    <div class="list">${(c.log || []).slice().sort((a, b) => b.d.localeCompare(a.d) || b.created - a.created).map(l => `<div class="li"><span><small>${esc(fmtD(l.d))}</small><br>${esc(l.t).replace(/\n/g, '<br>')}</span><button class="x" data-dl="${esc(l.id)}" aria-label="Eintrag löschen">✕</button></div>`).join('')}</div></div>
+  <details class="box sec" data-sec="befund"${secO(c,'befund')}><summary><h3>Befund bei Aufnahme<small class="muted sechint">${secHint(c,'befund',ws,photos)}</small></h3></summary>
+    <div class="row" style="margin:0 0 12px"><select id="dPreset" style="flex:1 1 14em"><option value="">Behandlungsplan nach Krankheit …</option>${P.diseases.slice().sort((a, b) => a.name.localeCompare(b.name, 'de')).map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('')}</select><button class="acc" id="dApply">Übernehmen</button></div>
+    <div id="dInfo" class="medinfo" hidden></div>
+    <div class="chips" id="chips">${FINDINGS.map(f => `<label><input type="checkbox" value="${esc(f)}" ${(c.findings || []).includes(f) ? 'checked' : ''}>${esc(f)}</label>`).join('')}</div>
+    <div class="grid2" style="margin-top:10px">${area('findingsText', 'Befund ausführlich', ' class="wide"')}
+      ${inp('vet.name', 'Tierarzt / Praxis')}${inp('vet.date', 'Tierarzttermin', 'date')}
+      ${area('vet.diagnosis', 'Diagnose / Tierarzt-Befund', ' class="wide"')}</div></details>
 
-  <div class="box"><h3>Fotos <span class="muted">${photos.length || ''}</span></h3>
+  <details class="box sec" data-sec="taube"${secO(c,'taube')}><summary><h3>Taube<small class="muted sechint">${secHint(c,'taube',ws,photos)}</small></h3></summary><div class="grid2">
+    ${inp('name', 'Name / Rufname')}${inp('nr', 'Fallnummer')}
+    ${inp('ring', 'Ringnummer')}${inp('color', 'Farbe / Merkmale')}
+    ${sel('sex', 'Geschlecht', SEX.map(x => [x, x]))}${sel('age', 'Alter', AGE.map(x => [x, x]))}
+  </div></details>
+
+  <details class="box sec" data-sec="fund"${secO(c,'fund')}><summary><h3>Fund<small class="muted sechint">${secHint(c,'fund',ws,photos)}</small></h3></summary><div class="grid2">
+    ${inp('admitted', 'Aufnahmedatum', 'date')}${inp('admittedTime', 'Uhrzeit', 'time')}
+    ${inp('foundPlace', 'Fundort (Adresse/Beschreibung)', 'text', ' class="wide"')}
+    ${area('foundCircumstances', 'Fundumstände', ' class="wide"')}
+  </div>
+  <div class="row"><button id="btnGeo">📍 Aktuellen Standort übernehmen</button>${map ? `<a href="${esc(map)}" target="_blank" rel="noopener">Auf Karte zeigen ↗</a>` : ''}</div></details>
+
+  <details class="box sec" data-sec="finder"${secO(c,'finder')}><summary><h3>Finder / Abgabe durch<small class="muted sechint">${secHint(c,'finder',ws,photos)}</small></h3></summary><div class="grid2">
+    ${inp('finder.name', 'Name')}${inp('finder.phone', 'Telefon', 'tel')}
+    ${inp('finder.mail', 'E-Mail', 'email')}${inp('finder.note', 'Notiz (z. B. möchte Rückmeldung)')}
+  </div>${c.finder?.phone ? `<p class="muted">Anrufen: <a href="tel:${esc(c.finder.phone.replace(/[^\d+]/g, ''))}">${esc(c.finder.phone)}</a></p>` : ''}</details>
+
+  <details class="box sec" data-sec="fotos"${secO(c,'fotos')}><summary><h3>Fotos <span class="muted">${photos.length || ''}</span><small class="muted sechint">${secHint(c,'fotos',ws,photos)}</small></h3></summary>
     <div class="row"><button class="acc" id="pAdd">📷 Foto aufnehmen / auswählen</button></div>
-    <div class="photos">${photos.map(p => `<figure><img src="${blobUrl(p)}" alt="Foto vom ${esc(fmtD(p.date))}" data-zoom="1"><figcaption>${esc(fmtD(p.date))}</figcaption><button data-dp="${esc(p.id)}" aria-label="Foto löschen">✕</button></figure>`).join('')}</div></div>
+    <div class="photos">${photos.map(p => `<figure><img src="${blobUrl(p)}" alt="Foto vom ${esc(fmtD(p.date))}" data-zoom="1"><figcaption>${esc(fmtD(p.date))}</figcaption><button data-dp="${esc(p.id)}" aria-label="Foto löschen">✕</button></figure>`).join('')}</div></details>
 
-  <div class="box"><h3>Status & Ausgang</h3><div class="grid2">
+  <details class="box sec" data-sec="status"${secO(c,'status')}><summary><h3>Status & Ausgang<small class="muted sechint">${secHint(c,'status',ws,photos)}</small></h3></summary><div class="grid2">
     ${sel('status', 'Status', Object.entries(STATUS))}${inp('outDate', 'Datum (Auswilderung, Vermittlung, Tod …)', 'date')}
-    ${area('outNote', 'Wohin / Bemerkung', ' class="wide"')}${area('notes', 'Weitere Notizen', ' class="wide"')}</div></div>
+    ${area('outNote', 'Wohin / Bemerkung', ' class="wide"')}${area('notes', 'Weitere Notizen', ' class="wide"')}</div></details>
 
-  <div class="box"><h3>Fallakte exportieren</h3>
+  <details class="box sec" data-sec="export"${secO(c,'export')}><summary><h3>Fallakte exportieren<small class="muted sechint">${secHint(c,'export',ws,photos)}</small></h3></summary>
     <label style="flex-direction:row;display:flex;gap:8px;align-items:center;color:var(--ink);font-size:15px"><input type="checkbox" id="exFinder" style="width:22px;min-height:22px"> Finder-Kontakt mit exportieren</label>
     <div class="row"><button class="go" id="exPrint">Drucken / als PDF speichern</button><button id="exFile">Als Datei speichern (HTML)</button></div>
-    <p class="muted">„Als PDF speichern“ wählst du im Druckdialog als Drucker. Die HTML-Datei kannst du per Mail oder Messenger verschicken – sie öffnet sich in jedem Browser, mit Fotos.</p></div>
+    <p class="muted">„Als PDF speichern“ wählst du im Druckdialog als Drucker. Die HTML-Datei kannst du per Mail oder Messenger verschicken – sie öffnet sich in jedem Browser, mit Fotos.</p></details>
 
   <div class="row" style="margin:18px 0 10px"><button class="danger" id="btnDel">Akte löschen</button></div>`;
 }
 function medHTML(m) {
   const d = today(), act = medActive(m, d), times = m.times?.length ? m.times : ['–'];
   const total = Object.keys(m.given || {}).length;
-  return `<div class="li" style="display:block"><div style="display:flex;justify-content:space-between;gap:8px"><span><b>${esc(m.name)}</b>${m.rx ? ' <span class="badge rx">Rx</span>' : ''}<br>
-    <input data-mdose="${esc(m.id)}" value="${esc(m.dose || '')}" placeholder="Dosis eintragen (nach Tierarzt)" style="min-height:36px;margin:4px 0;max-width:22em${m.dose ? '' : ';border-color:var(--hot)'}" aria-label="Dosis"><br>
+  return `<div class="li" style="display:block"><div style="display:flex;justify-content:space-between;gap:8px"><span style="flex:1;min-width:0"><b>${esc(m.name)}</b>${m.rx ? ' <span class="badge rx">Rx</span>' : ''}<br>
+    <input data-mdose="${esc(m.id)}" value="${esc(m.dose || '')}" placeholder="Dosis eintragen (nach Tierarzt)" style="min-height:36px;margin:4px 0;width:100%;max-width:22em${m.dose ? '' : ';border-color:var(--hot)'}" aria-label="Dosis"><br>
     <small>${esc(m.start ? 'ab ' + fmtD(m.start) : '')}${m.end ? ' bis ' + esc(fmtD(m.end)) : ' · ohne Ende'}${m.note ? ' · ' + esc(m.note) : ''} · ${total}× gegeben</small></span>
     <span><button class="x" data-endm="${esc(m.id)}">${m.end && m.end < d ? '' : 'beenden'}</button><button class="x" data-dm="${esc(m.id)}" aria-label="löschen">✕</button></span></div>
     ${act ? `<div class="row" style="margin-top:6px">${times.map(t => `<label style="display:inline-flex;flex-direction:row;align-items:center;gap:6px;background:var(--field);border-radius:999px;padding:6px 12px;color:var(--ink);font-size:14px"><input type="checkbox" data-give="${esc(m.id)}|${esc(t)}" ${m.given?.[d + '|' + t] ? 'checked' : ''} style="width:20px;min-height:20px">heute ${esc(t)}</label>`).join('')}</div>` : `<small class="muted">${m.start > d ? 'beginnt später' : 'beendet'}</small>`}</div>`;
@@ -266,6 +289,8 @@ function chartSVG(ws) {
     <text x="${W - P}" y="14" text-anchor="end">aktuell ${esc(ws[ws.length - 1].g)} g</text></svg>`;
 }
 
+$('pg-akte').addEventListener('toggle', e => { const d = e.target; if (!d.classList?.contains('sec') || !curCase) return; (secState[curCase.id] ||= {})[d.dataset.sec] = d.open; }, true);
+$('pg-akte').addEventListener('click', e => { if (e.target.closest('#allOpen')) { const ds = $('pg-akte').querySelectorAll('details.sec'); const open = [...ds].some(d => !d.open); ds.forEach(d => d.open = open); } });
 /* Felder speichern sich selbst */
 let st;
 $('pg-akte').addEventListener('input', e => {
@@ -433,7 +458,7 @@ function renderVorlagen() {
   const q = $('vQ').value.trim().toLowerCase();
   if (vTab === 'meds') {
     const list = P.meds.filter(m => !q || [m.name, m.wirkstoff, m.wirkung].join(' ').toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name, 'de'));
-    $('vList').innerHTML = list.map(m => `<details class="tpl" data-id="${esc(m.id)}"${vOpen === m.id ? ' open' : ''}><summary><span>${esc(m.name)}<small>${esc(m.wirkung)}</small></span><span>${m.rx ? '<span class="badge rx">Rx</span> ' : ''}${m.dose ? '' : '<span class="badge">Dosis offen</span>'}</span></summary>
+    $('vList').innerHTML = list.map(m => `<details class="tpl" data-id="${esc(m.id)}"${vOpen === m.id ? ' open' : ''}><summary><span>${esc(m.name)}<small>${esc(m.wirkung)}</small></span><span class="tbadges">${m.rx ? '<span class="badge rx">Rx</span> ' : ''}${m.dose ? '' : '<span class="badge">Dosis offen</span>'}</span></summary>
       <div class="grid2">
         ${vin(m.id, 'name', 'Name', m.name, 'text', ' class="wide"')}${vin(m.id, 'wirkstoff', 'Wirkstoff', m.wirkstoff)}
         <label>Verschreibungspflichtig<select data-pv="${esc(m.id)}|rx"><option value="1"${m.rx ? ' selected' : ''}>ja (Rx, Tierarzt)</option><option value="0"${m.rx ? '' : ' selected'}>nein</option></select></label>

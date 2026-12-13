@@ -32,6 +32,16 @@ label>input,label>select,label>textarea{color:var(--ink)}
 .grid2 .wide{grid-column:1/-1}
 @media(max-width:420px){.grid2{grid-template-columns:minmax(0,1fr)}}
 .box{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-top:14px}
+.sec>summary{list-style:none;cursor:pointer}
+.sec>summary::-webkit-details-marker{display:none}
+.sec>summary h3{margin:0;padding-right:28px;position:relative;justify-content:flex-start}
+.sec>summary h3::after{content:'▾';position:absolute;right:2px;top:0;color:var(--soft);transition:transform .2s}
+.sec:not([open])>summary h3::after{transform:rotate(-90deg)}
+.sec[open]>summary{margin-bottom:10px}
+.sechint{font-size:13px;font-weight:400;flex:1 1 100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sechint:empty{display:none}
+.sec[open] .sechint{display:none}
+button.small{min-height:34px;padding:4px 12px;font-size:13px}
 .box h3{font-size:18px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
@@ -64,7 +74,7 @@ nav.bottom button[aria-pressed=true]{background:var(--acc)}
 .tpl{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 14px;margin-top:10px}
 .tpl>summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;gap:8px;align-items:center;font-weight:700}
 .tpl>summary::-webkit-details-marker{display:none}
-.tpl>summary>span:last-child{flex-shrink:0;text-align:right;white-space:nowrap}
+.tpl .tbadges{flex-shrink:0;text-align:right;white-space:nowrap}
 .tpl>summary small{display:block;font-weight:400;color:var(--soft);font-size:13px}
 .tpl .grid2{margin-top:10px}
 .medinfo{font-size:13px;background:var(--field);border-radius:10px;padding:8px 10px;margin-top:8px}
@@ -183,6 +193,6 @@ svg.chart{width:100%;height:180px;display:block}
   <button data-pg="daten" aria-pressed="false"><span aria-hidden="true">⇅</span>Daten</button>
 </nav>
 <script src="presets.js?v=2"></script>
-<script src="app.js?v=2"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>
