@@ -6,7 +6,7 @@ const today = () => new Date().toLocaleDateString('sv');
 const nowTime = () => new Date().toTimeString().slice(0, 5);
 const fmtD = d => d ? new Date(d + 'T12:00').toLocaleDateString('de-DE') : '';
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const VERSION = '3 (13.12.2026)';
+const VERSION = '4 (13.12.2026)';
 
 const STATUS = { pflege: 'In Pflege', ausgewildert: 'Ausgewildert', vermittelt: 'Vermittelt', weitergegeben: 'Weitergegeben', verstorben: 'Verstorben' };
 const FINDINGS = ['Fäden/Schnüre am Fuß', 'Fußverletzung', 'Flügelverletzung', 'Knochenbruch', 'Kollision/Anprall', 'Katze/Greifvogel', 'Paramyxo (PMV)', 'Trichomonaden (Gelber Knopf)', 'Kokzidien', 'Würmer', 'Salmonellen', 'Unterernährt/geschwächt', 'Nestling/Jungvogel', 'Augenproblem', 'Milben/Gefieder', 'Vergiftungsverdacht'];
@@ -174,6 +174,7 @@ let curCase = null;
 /* Abschnitte der Akte: neue Akte alles offen, später nur Behandlung und Tagebuch */
 const secState = {}; let freshId = null;
 const SEC_DEFAULT = ['meds', 'log'];
+const secOrder = c => c.id === freshId ? ['taube', 'fund', 'finder', 'befund', 'meds', 'gewicht', 'log', 'fotos', 'status', 'export'] : ['meds', 'log', 'gewicht', 'befund', 'taube', 'fund', 'finder', 'fotos', 'status', 'export'];
 function secO(c, k) { const st = secState[c.id]?.[k]; const open = st ?? (c.id === freshId || SEC_DEFAULT.includes(k)); return open ? ' open' : ''; }
 function secHint(c, k, ws, photos) {
   const sex = c.sex && c.sex !== 'unbekannt' ? c.sex : '';
@@ -195,15 +196,8 @@ async function renderCase(c) {
   const photos = (await photosOf(c.id)).sort((a, b) => a.created - b.created);
   const ws = (c.weights || []).slice().sort((a, b) => a.d.localeCompare(b.d) || (a.t || '').localeCompare(b.t || ''));
   const map = c.foundLat != null ? `https://www.openstreetmap.org/?mlat=${c.foundLat}&mlon=${c.foundLon}#map=17/${c.foundLat}/${c.foundLon}` : '';
-  $('pg-akte').innerHTML = `
-  <div class="box" style="display:grid;grid-template-columns:84px minmax(0,1fr);gap:14px;align-items:center">
-    <div class="case" style="all:unset"><span class="ph" style="width:84px;height:84px;border-radius:14px;background:var(--field) center/cover no-repeat;display:grid;place-items:center;font-size:36px;${photos[0] ? `background-image:url(${blobUrl(photos[0])})` : ''}">${photos[0] ? '' : '🕊'}</span></div>
-    <div><h2 style="font-size:24px">${esc(c.name || 'ohne Namen')}</h2><div class="muted">${esc(c.nr)} · aufgenommen ${esc(fmtD(c.admitted))}</div>
-      <div class="row" style="margin-top:6px"><span class="badge b-${esc(c.status)}">${esc(STATUS[c.status])}</span>${ws.length ? `<span class="badge">${esc(ws[ws.length - 1].g)} g</span>` : ''}</div></div>
-  </div>
-  <div class="row" style="justify-content:flex-end;margin:8px 0 -4px"><button id="allOpen" class="small">Alle Abschnitte auf/zu</button></div>
-
-  <details class="box sec" data-sec="meds"${secO(c,'meds')}><summary><h3>Medikamente & Behandlung<small class="muted sechint">${secHint(c,'meds',ws,photos)}</small></h3></summary>
+  const SECS = {
+    meds: `  <details class="box sec" data-sec="meds"${secO(c,'meds')}><summary><h3>Medikamente & Behandlung<small class="muted sechint">${secHint(c,'meds',ws,photos)}</small></h3></summary>
     <div class="list">${(c.meds || []).map(m => medHTML(m)).join('') || '<p class="muted">Noch keine Medikamente eingetragen.</p>'}</div>
     <details style="margin-top:10px"><summary style="cursor:pointer;font-weight:700">+ Medikament / Behandlung hinzufügen</summary>
       <label style="margin-top:10px">Aus Vorlage übernehmen<select id="mPreset"><option value="">– eigene Eingabe –</option>${P.meds.slice().sort((a, b) => a.name.localeCompare(b.name, 'de')).map(m => `<option value="${esc(m.id)}">${esc(m.name)}${m.rx ? ' (Rx)' : ''}</option>`).join('')}</select></label>
@@ -215,55 +209,56 @@ async function renderCase(c) {
         <label>Beginn<input id="mStart" type="date" value="${today()}"></label>
         <label>Dauer in Tagen (leer = ohne Ende)<input id="mDays" type="number" min="1" inputmode="numeric" placeholder="z. B. 7"></label>
         <label>Hinweis<input id="mNote" placeholder="z. B. mit Futter"></label>
-      </div><div class="row"><button class="acc" id="mAdd">Hinzufügen</button></div></details></details>
-
-  <details class="box sec" data-sec="log"${secO(c,'log')}><summary><h3>Verlauf / Tagebuch<small class="muted sechint">${secHint(c,'log',ws,photos)}</small></h3></summary>
+      </div><div class="row"><button class="acc" id="mAdd">Hinzufügen</button></div></details></details>`,
+    log: `  <details class="box sec" data-sec="log"${secO(c,'log')}><summary><h3>Verlauf / Tagebuch<small class="muted sechint">${secHint(c,'log',ws,photos)}</small></h3></summary>
     <div class="row"><textarea id="lT" placeholder="Was ist heute passiert? z. B. frisst selbstständig, Kot normal" style="flex:1 1 100%"></textarea><input id="lD" type="date" value="${today()}" style="flex:1 1 9em"><button class="acc" id="lAdd">Eintragen</button></div>
-    <div class="list">${(c.log || []).slice().sort((a, b) => b.d.localeCompare(a.d) || b.created - a.created).map(l => `<div class="li"><span><small>${esc(fmtD(l.d))}</small><br>${esc(l.t).replace(/\n/g, '<br>')}</span><button class="x" data-dl="${esc(l.id)}" aria-label="Eintrag löschen">✕</button></div>`).join('')}</div></details>
-
-  <details class="box sec" data-sec="gewicht"${secO(c,'gewicht')}><summary><h3>Gewicht <span class="muted">${ws.length ? ws.length + ' Messungen' : ''}</span><small class="muted sechint">${secHint(c,'gewicht',ws,photos)}</small></h3></summary>
+    <div class="list">${(c.log || []).slice().sort((a, b) => b.d.localeCompare(a.d) || b.created - a.created).map(l => `<div class="li"><span><small>${esc(fmtD(l.d))}</small><br>${esc(l.t).replace(/\n/g, '<br>')}</span><button class="x" data-dl="${esc(l.id)}" aria-label="Eintrag löschen">✕</button></div>`).join('')}</div></details>`,
+    gewicht: `  <details class="box sec" data-sec="gewicht"${secO(c,'gewicht')}><summary><h3>Gewicht <span class="muted">${ws.length ? ws.length + ' Messungen' : ''}</span><small class="muted sechint">${secHint(c,'gewicht',ws,photos)}</small></h3></summary>
     ${ws.length > 1 ? chartSVG(ws) : ''}
     <div class="row"><input id="wG" type="number" inputmode="decimal" min="1" placeholder="Gewicht in g" style="flex:1 1 8em"><input id="wD" type="date" value="${today()}" style="flex:1 1 9em"><button class="acc" id="wAdd">Eintragen</button></div>
-    <div class="list">${ws.slice().reverse().map(w => `<div class="li"><span><b>${esc(w.g)} g</b> <small>${esc(fmtD(w.d))}${w.t ? ' ' + esc(w.t) : ''}</small></span><button class="x" data-dw="${esc(w.id)}" aria-label="Messung löschen">✕</button></div>`).join('')}</div></details>
-
-  <details class="box sec" data-sec="befund"${secO(c,'befund')}><summary><h3>Befund bei Aufnahme<small class="muted sechint">${secHint(c,'befund',ws,photos)}</small></h3></summary>
+    <div class="list">${ws.slice().reverse().map(w => `<div class="li"><span><b>${esc(w.g)} g</b> <small>${esc(fmtD(w.d))}${w.t ? ' ' + esc(w.t) : ''}</small></span><button class="x" data-dw="${esc(w.id)}" aria-label="Messung löschen">✕</button></div>`).join('')}</div></details>`,
+    befund: `  <details class="box sec" data-sec="befund"${secO(c,'befund')}><summary><h3>Befund bei Aufnahme<small class="muted sechint">${secHint(c,'befund',ws,photos)}</small></h3></summary>
     <div class="row" style="margin:0 0 12px"><select id="dPreset" style="flex:1 1 14em"><option value="">Behandlungsplan nach Krankheit …</option>${P.diseases.slice().sort((a, b) => a.name.localeCompare(b.name, 'de')).map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('')}</select><button class="acc" id="dApply">Übernehmen</button></div>
     <div id="dInfo" class="medinfo" hidden></div>
     <div class="chips" id="chips">${FINDINGS.map(f => `<label><input type="checkbox" value="${esc(f)}" ${(c.findings || []).includes(f) ? 'checked' : ''}>${esc(f)}</label>`).join('')}</div>
     <div class="grid2" style="margin-top:10px">${area('findingsText', 'Befund ausführlich', ' class="wide"')}
       ${inp('vet.name', 'Tierarzt / Praxis')}${inp('vet.date', 'Tierarzttermin', 'date')}
-      ${area('vet.diagnosis', 'Diagnose / Tierarzt-Befund', ' class="wide"')}</div></details>
-
-  <details class="box sec" data-sec="taube"${secO(c,'taube')}><summary><h3>Taube<small class="muted sechint">${secHint(c,'taube',ws,photos)}</small></h3></summary><div class="grid2">
+      ${area('vet.diagnosis', 'Diagnose / Tierarzt-Befund', ' class="wide"')}</div></details>`,
+    taube: `  <details class="box sec" data-sec="taube"${secO(c,'taube')}><summary><h3>Taube<small class="muted sechint">${secHint(c,'taube',ws,photos)}</small></h3></summary><div class="grid2">
     ${inp('name', 'Name / Rufname')}${inp('nr', 'Fallnummer')}
     ${inp('ring', 'Ringnummer')}${inp('color', 'Farbe / Merkmale')}
     ${sel('sex', 'Geschlecht', SEX.map(x => [x, x]))}${sel('age', 'Alter', AGE.map(x => [x, x]))}
-  </div></details>
-
-  <details class="box sec" data-sec="fund"${secO(c,'fund')}><summary><h3>Fund<small class="muted sechint">${secHint(c,'fund',ws,photos)}</small></h3></summary><div class="grid2">
+  </div></details>`,
+    fund: `  <details class="box sec" data-sec="fund"${secO(c,'fund')}><summary><h3>Fund<small class="muted sechint">${secHint(c,'fund',ws,photos)}</small></h3></summary><div class="grid2">
     ${inp('admitted', 'Aufnahmedatum', 'date')}${inp('admittedTime', 'Uhrzeit', 'time')}
     ${inp('foundPlace', 'Fundort (Adresse/Beschreibung)', 'text', ' class="wide"')}
     ${area('foundCircumstances', 'Fundumstände', ' class="wide"')}
   </div>
-  <div class="row"><button id="btnGeo">📍 Aktuellen Standort übernehmen</button>${map ? `<a href="${esc(map)}" target="_blank" rel="noopener">Auf Karte zeigen ↗</a>` : ''}</div></details>
-
-  <details class="box sec" data-sec="finder"${secO(c,'finder')}><summary><h3>Finder / Abgabe durch<small class="muted sechint">${secHint(c,'finder',ws,photos)}</small></h3></summary><div class="grid2">
+  <div class="row"><button id="btnGeo">📍 Aktuellen Standort übernehmen</button>${map ? `<a href="${esc(map)}" target="_blank" rel="noopener">Auf Karte zeigen ↗</a>` : ''}</div></details>`,
+    finder: `  <details class="box sec" data-sec="finder"${secO(c,'finder')}><summary><h3>Finder / Abgabe durch<small class="muted sechint">${secHint(c,'finder',ws,photos)}</small></h3></summary><div class="grid2">
     ${inp('finder.name', 'Name')}${inp('finder.phone', 'Telefon', 'tel')}
     ${inp('finder.mail', 'E-Mail', 'email')}${inp('finder.note', 'Notiz (z. B. möchte Rückmeldung)')}
-  </div>${c.finder?.phone ? `<p class="muted">Anrufen: <a href="tel:${esc(c.finder.phone.replace(/[^\d+]/g, ''))}">${esc(c.finder.phone)}</a></p>` : ''}</details>
-
-  <details class="box sec" data-sec="fotos"${secO(c,'fotos')}><summary><h3>Fotos <span class="muted">${photos.length || ''}</span><small class="muted sechint">${secHint(c,'fotos',ws,photos)}</small></h3></summary>
+  </div>${c.finder?.phone ? `<p class="muted">Anrufen: <a href="tel:${esc(c.finder.phone.replace(/[^\d+]/g, ''))}">${esc(c.finder.phone)}</a></p>` : ''}</details>`,
+    fotos: `  <details class="box sec" data-sec="fotos"${secO(c,'fotos')}><summary><h3>Fotos <span class="muted">${photos.length || ''}</span><small class="muted sechint">${secHint(c,'fotos',ws,photos)}</small></h3></summary>
     <div class="row"><button class="acc" id="pAdd">📷 Foto aufnehmen / auswählen</button></div>
-    <div class="photos">${photos.map(p => `<figure><img src="${blobUrl(p)}" alt="Foto vom ${esc(fmtD(p.date))}" data-zoom="1"><figcaption>${esc(fmtD(p.date))}</figcaption><button data-dp="${esc(p.id)}" aria-label="Foto löschen">✕</button></figure>`).join('')}</div></details>
-
-  <details class="box sec" data-sec="status"${secO(c,'status')}><summary><h3>Status & Ausgang<small class="muted sechint">${secHint(c,'status',ws,photos)}</small></h3></summary><div class="grid2">
+    <div class="photos">${photos.map(p => `<figure><img src="${blobUrl(p)}" alt="Foto vom ${esc(fmtD(p.date))}" data-zoom="1"><figcaption>${esc(fmtD(p.date))}</figcaption><button data-dp="${esc(p.id)}" aria-label="Foto löschen">✕</button></figure>`).join('')}</div></details>`,
+    status: `  <details class="box sec" data-sec="status"${secO(c,'status')}><summary><h3>Status & Ausgang<small class="muted sechint">${secHint(c,'status',ws,photos)}</small></h3></summary><div class="grid2">
     ${sel('status', 'Status', Object.entries(STATUS))}${inp('outDate', 'Datum (Auswilderung, Vermittlung, Tod …)', 'date')}
-    ${area('outNote', 'Wohin / Bemerkung', ' class="wide"')}${area('notes', 'Weitere Notizen', ' class="wide"')}</div></details>
-
-  <details class="box sec" data-sec="export"${secO(c,'export')}><summary><h3>Fallakte exportieren<small class="muted sechint">${secHint(c,'export',ws,photos)}</small></h3></summary>
+    ${area('outNote', 'Wohin / Bemerkung', ' class="wide"')}${area('notes', 'Weitere Notizen', ' class="wide"')}</div></details>`,
+    export: `  <details class="box sec" data-sec="export"${secO(c,'export')}><summary><h3>Fallakte exportieren<small class="muted sechint">${secHint(c,'export',ws,photos)}</small></h3></summary>
     <label style="flex-direction:row;display:flex;gap:8px;align-items:center;color:var(--ink);font-size:15px"><input type="checkbox" id="exFinder" style="width:22px;min-height:22px"> Finder-Kontakt mit exportieren</label>
     <div class="row"><button class="go" id="exPrint">Drucken / als PDF speichern</button><button id="exFile">Als Datei speichern (HTML)</button></div>
-    <p class="muted">„Als PDF speichern“ wählst du im Druckdialog als Drucker. Die HTML-Datei kannst du per Mail oder Messenger verschicken – sie öffnet sich in jedem Browser, mit Fotos.</p></details>
+    <p class="muted">„Als PDF speichern“ wählst du im Druckdialog als Drucker. Die HTML-Datei kannst du per Mail oder Messenger verschicken – sie öffnet sich in jedem Browser, mit Fotos.</p></details>`
+  };
+  $('pg-akte').innerHTML = `
+  <div class="box" style="display:grid;grid-template-columns:84px minmax(0,1fr);gap:14px;align-items:center">
+    <div class="case" style="all:unset"><span class="ph" style="width:84px;height:84px;border-radius:14px;background:var(--field) center/cover no-repeat;display:grid;place-items:center;font-size:36px;${photos[0] ? `background-image:url(${blobUrl(photos[0])})` : ''}">${photos[0] ? '' : '🕊'}</span></div>
+    <div><h2 style="font-size:24px">${esc(c.name || 'ohne Namen')}</h2><div class="muted">${esc(c.nr)} · aufgenommen ${esc(fmtD(c.admitted))}</div>
+      <div class="row" style="margin-top:6px"><span class="badge b-${esc(c.status)}">${esc(STATUS[c.status])}</span>${ws.length ? `<span class="badge">${esc(ws[ws.length - 1].g)} g</span>` : ''}</div></div>
+  </div>
+  <div class="row" style="justify-content:flex-end;margin:8px 0 -4px"><button id="allOpen" class="small">Alle Abschnitte auf/zu</button></div>
+
+${secOrder(c).map(k => SECS[k]).join('')}
 
   <div class="row" style="margin:18px 0 10px"><button class="danger" id="btnDel">Akte löschen</button></div>`;
 }
