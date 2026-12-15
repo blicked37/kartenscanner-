@@ -656,6 +656,8 @@ async function loadOracle() {
     ORA = { fmt: j.fmt, byEn: null, list: j.o.map((o, i) => ({ i, en: N[i].en, de: N[i].de, cost: o[0], cmc: o[1], col: o[2], id: o[3], tEn: o[4], tDe: o[5], xEn: o[6], xDe: o[7], pt: o[8], leg: o[9], img: o[10] || '', imgDe: o[11] || '',
       nameHay: norm(N[i].en) + ' ' + norm(N[i].de), hay: (o[6] + ' ' + o[7]).toLowerCase() })).filter(c => c.tEn && !NOT_PLAYABLE.test(c.tEn)) };
     ORA.byEn = new Map(ORA.list.map(c => [c.en, c]));
+    for (const c of ORA.list) c.sets = new Set((DB.mtg.byName.get(c.i) || []).map(p => p.set.code));
+    fillBSets();
     $('bFmts').innerHTML = ORA.fmt.map((f, b) => `<button data-f="${b}" aria-pressed="false">${FMT_DE[f] || f}</button>`).join('');
     for (const btn of $('bFmts').querySelectorAll('button')) btn.addEventListener('click', () => { btn.setAttribute('aria-pressed', btn.getAttribute('aria-pressed') !== 'true'); bOpen = 20; runBuild(); });
     return ORA;
@@ -696,8 +698,37 @@ $('bReset').addEventListener('click', () => {
   $('bName').value = ''; $('bText').value = ''; $('bSub').value = ''; $('bType').value = '';
   for (const b of document.querySelectorAll('#bFmts button')) b.setAttribute('aria-pressed', 'false'); $('bOwned').checked = false; $('bCMode').value = 'any';
   for (const b of document.querySelectorAll('#bColors button, #bCmc button')) b.setAttribute('aria-pressed', 'false');
+  bSets.clear(); $('bSetQ').value = ''; if (ORA) fillBSets();
   bOpen = 20; runBuild();
 });
+/* Editionen-Filter (mehrere wählbar) */
+const bSets = new Set();
+function fillBSets() {
+  const q = norm($('bSetQ').value || ''), C = Object.values(coll('mtg'));
+  const mineCodes = new Set(C.map(c => c.setcode).filter(Boolean));
+  const all = DB.mtg.sets.filter(st => DB.mtg.bySet.has(st.code));
+  const hit = st => !q || norm(st.de + ' ' + st.en + ' ' + st.code).includes(q);
+  const row = st => `<label><input type="checkbox" data-set="${esc(st.code)}" ${bSets.has(st.code) ? 'checked' : ''}><span>${esc(st.de || st.en)} <span class="muted">(${esc(st.code)})</span></span><span class="yr">${esc((st.date || '').slice(0, 4))}</span></label>`;
+  const mine = all.filter(st => mineCodes.has(st.code) && hit(st)).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const rest = all.filter(st => !mineCodes.has(st.code) && hit(st)).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  $('bSets').innerHTML = (mine.length ? '<div class="sh">Aus meiner Sammlung</div>' + mine.map(row).join('') : '') + '<div class="sh">Alle Editionen (neueste zuerst)</div>' + (rest.map(row).join('') || '<p class="muted" style="padding:8px 10px">Keine Edition gefunden.</p>');
+  fillBSetSel();
+}
+function fillBSetSel() {
+  const byCode = new Map(DB.mtg.sets.map(st => [st.code, st]));
+  $('bSetSel').innerHTML = [...bSets].map(code => `<button data-unset="${esc(code)}" aria-label="Edition ${esc(code)} entfernen">${esc(byCode.get(code)?.de || code)} ✕</button>`).join('') + (bSets.size > 1 ? '<button data-unset="*" style="background:none;color:inherit">alle entfernen</button>' : '');
+}
+$('bSets').addEventListener('change', e => {
+  const code = e.target.dataset?.set; if (!code) return;
+  if (e.target.checked) bSets.add(code); else bSets.delete(code);
+  fillBSetSel(); bOpen = 20; runBuild();
+});
+$('bSetSel').addEventListener('click', e => {
+  const code = e.target.closest('[data-unset]')?.dataset.unset; if (!code) return;
+  if (code === '*') bSets.clear(); else bSets.delete(code);
+  fillBSets(); bOpen = 20; runBuild();
+});
+let bst; $('bSetQ').addEventListener('input', () => { clearTimeout(bst); bst = setTimeout(() => { if (ORA) fillBSets(); }, 200); });
 let bRes = [];
 function runBuild() {
   if (!ORA || game !== 'mtg') return;
@@ -715,6 +746,7 @@ function runBuild() {
     if (sub && !(c.tEn.toLowerCase().includes(sub) || c.tDe.toLowerCase().includes(sub))) return false;
     if (cm.length && !cm.some(v => v === 7 ? c.cmc >= 7 : Math.floor(c.cmc) === v)) return false;
     if (fmtMask && !(c.leg & fmtMask)) return false;
+    if (bSets.size && ![...bSets].some(s => c.sets.has(s))) return false;
     if (own && !own.has(c.en)) return false;
     if (fitId && ![...c.id].every(x => fitId.has(x))) return false;
     if (cols.length) {
@@ -1225,7 +1257,7 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '19 (13.12.2026)';
+const VERSION = '20 (15.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 /* Zurück-Wischen: erst Großansicht schließen, dann Reiter zurück, App erst beim zweiten Mal auf der Startseite verlassen */
 let backAt = 0;

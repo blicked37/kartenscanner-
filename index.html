@@ -111,6 +111,13 @@ footer{margin:30px 0 20px}
 .cmc button{min-width:44px;padding:0 10px}
 .cmc button[aria-pressed=true]{background:var(--main);color:#fff}
 #bFmts button{min-width:0;padding:0 12px}
+.setlist{max-height:240px;overflow:auto;border:1px solid var(--line, #8884);border-radius:12px;margin-top:6px;-webkit-overflow-scrolling:touch}
+.setlist .sh{position:sticky;top:0;background:var(--card, Canvas);font-size:12px;color:var(--soft);padding:6px 10px;border-bottom:1px solid var(--line, #8884)}
+.setlist label{display:flex;gap:10px;align-items:center;padding:8px 10px;min-height:44px;border-bottom:1px solid var(--line, #8882);font-size:14px}
+.setlist label input{width:22px;min-height:22px;flex:none;accent-color:var(--main)}
+.setlist .yr{margin-left:auto;color:var(--soft);font-size:12px;white-space:nowrap}
+#bSetSel button{min-width:0;padding:0 10px;font-size:13px;background:var(--main);color:#fff}
+#bSetSel:empty{display:none}
 .bcard{padding:12px 0;border-bottom:1px solid var(--line);display:grid;gap:4px}
 .bcard.withimg{grid-template-columns:96px minmax(0,1fr);gap:12px;align-items:start}
 .binfo{display:grid;gap:4px}
@@ -334,7 +341,7 @@ body.deckon .deckbar{outline:2px solid var(--main)}
       <div class="row" style="margin-top:0"><span class="muted" id="bCountTop" style="flex:1"></span><button id="bReset2">✕ Alle Filter zurücksetzen</button></div>
       <input id="bName" type="search" placeholder="Kartenname (deutsch oder englisch), z. B. Llanowarelfen" aria-label="Kartenname">
       <input id="bText" type="search" placeholder="Regeltext-Stichwort, z. B. Flugfähigkeit, ziehe eine Karte" aria-label="Stichwort im Regeltext" style="margin-top:8px">
-      <details class="filters" open><summary>Filter: Typ, Farben, Manawert, Format</summary>
+      <details class="filters" open><summary>Filter: Typ, Farben, Manawert, Format, Edition</summary>
       <div class="opts">
         <label>Kartentyp<select id="bType">
           <option value="">alle</option><option value="Creature">Kreatur</option><option value="Instant">Spontanzauber</option><option value="Sorcery">Hexerei</option>
@@ -357,6 +364,10 @@ body.deckon .deckbar{outline:2px solid var(--main)}
       </div>
       <div class="flabel">Formate (erlaubt in mindestens einem der gewählten)</div>
       <div class="cmc" id="bFmts"></div>
+      <div class="flabel">Editionen (Karte in mindestens einer der gewählten gedruckt)</div>
+      <div class="cmc" id="bSetSel"></div>
+      <input id="bSetQ" type="search" placeholder="Edition suchen, z. B. Dominaria oder DMU" aria-label="Edition suchen" style="margin-top:6px">
+      <div id="bSets" class="setlist"></div>
       <label class="check"><input type="checkbox" id="bOwned"> Nur Karten aus meiner Sammlung</label>
       <label class="check"><input type="checkbox" id="bFit" checked> Nur Karten, die zur Farbidentität des gewählten Commander-Decks passen</label>
       </details>
@@ -383,6 +394,6 @@ body.deckon .deckbar{outline:2px solid var(--main)}
 </nav>
 
 <script src="tess/tesseract.min.js"></script>
-<script src="app.js?v=19"></script>
+<script src="app.js?v=20"></script>
 </body>
 </html>
