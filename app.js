@@ -732,7 +732,12 @@ let bst; $('bSetQ').addEventListener('input', () => { clearTimeout(bst); bst = s
 let bRes = [];
 function runBuild() {
   if (!ORA || game !== 'mtg') return;
-  const words = $('bText').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  // Stichworte: ";" trennt mehrere Begriffe (alle müssen vorkommen), "…" = genau diese Wortfolge
+  const words = $('bText').value.split(';').flatMap(t => {
+    const phr = [...t.matchAll(/["„“”]([^"„“”]+)["„“”]/g)].map(m => m[1].trim().toLowerCase()).filter(Boolean);
+    const rest = t.replace(/["„“”][^"„“”]*["„“”]?/g, ' ').toLowerCase().split(/\s+/).filter(Boolean);
+    return [...phr, ...rest];
+  });
   const nameQ = $('bName').value.trim().split(/\s+/).map(norm).filter(Boolean);
   const sub = $('bSub').value.trim().toLowerCase(), type = $('bType').value, cols = selC(), mode = $('bCMode').value, cm = selM();
   const fmtMask = [...document.querySelectorAll('#bFmts [aria-pressed=true]')].reduce((m, b) => m | (1 << +b.dataset.f), 0), owned = $('bOwned').checked;
@@ -1257,7 +1262,7 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '20 (15.12.2026)';
+const VERSION = '21 (15.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 /* Zurück-Wischen: erst Großansicht schließen, dann Reiter zurück, App erst beim zweiten Mal auf der Startseite verlassen */
 let backAt = 0;

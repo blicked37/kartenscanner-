@@ -340,7 +340,8 @@ body.deckon .deckbar{outline:2px solid var(--main)}
     <div id="bForm">
       <div class="row" style="margin-top:0"><span class="muted" id="bCountTop" style="flex:1"></span><button id="bReset2">✕ Alle Filter zurücksetzen</button></div>
       <input id="bName" type="search" placeholder="Kartenname (deutsch oder englisch), z. B. Llanowarelfen" aria-label="Kartenname">
-      <input id="bText" type="search" placeholder="Regeltext-Stichwort, z. B. Flugfähigkeit, ziehe eine Karte" aria-label="Stichwort im Regeltext" style="margin-top:8px">
+      <input id="bText" type="search" placeholder="Stichworte, z. B. Lifelink; Deathtouch oder &quot;ziehe eine Karte&quot;" aria-label="Stichwort im Regeltext" style="margin-top:8px">
+      <p class="muted" style="font-size:12px;margin:4px 2px 0">Mehrere Stichworte mit <b>;</b> trennen – alle müssen vorkommen. In <b>"Anführungszeichen"</b> muss die Wortfolge genau so im Text stehen.</p>
       <details class="filters" open><summary>Filter: Typ, Farben, Manawert, Format, Edition</summary>
       <div class="opts">
         <label>Kartentyp<select id="bType">
@@ -394,6 +395,6 @@ body.deckon .deckbar{outline:2px solid var(--main)}
 </nav>
 
 <script src="tess/tesseract.min.js"></script>
-<script src="app.js?v=20"></script>
+<script src="app.js?v=21"></script>
 </body>
 </html>
