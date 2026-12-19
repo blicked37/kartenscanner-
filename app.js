@@ -564,7 +564,8 @@ const pkImg = (x, size = 'high') => {
   if (!x) return { src: '', alt: '' };
   const se = x.o?.serie || PKSERIE[x.set.id] || '', base = l => `https://assets.tcgdex.net/${l}/${se}/${x.set.id}/${x.id}/${size}.webp`;
   const nr = String(x.id).replace(/^0+(?=\d)/, ''), pt = `https://images.pokemontcg.io/${ptcgSet(x.set.id)}/${encodeURIComponent(nr)}${size === 'high' ? '_hires' : ''}.png`;
-  const list = [...new Set(se ? [langPref() === 'Deutsch' ? base('de') : base('en'), base('en'), base('en').replace('.webp', '.png'), pt] : [pt])];
+  // pokemontcg.io zuerst: meldet fehlende Bilder als Fehler. TCGdex liefert bei fehlenden Bildern (oft bei Deutsch) einen Kartenrücken.
+  const list = se ? [pt, base('en')] : [pt];
   return { src: list[0] || '', alt: list.slice(1).join(' ') };
 };
 const opBase = c => String(c.nummer || c.uid || '').replace(/_.*$/, '');
@@ -1713,7 +1714,7 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '23 (19.12.2026)';
+const VERSION = '24 (19.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 /* Zurück-Wischen: erst Großansicht schließen, dann Reiter zurück, App erst beim zweiten Mal auf der Startseite verlassen */
 let backAt = 0;
