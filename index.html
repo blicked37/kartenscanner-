@@ -13,6 +13,7 @@
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fbf8f3,#16130f);--ink:light-dark(#1c1712,#f3eee6);--soft:light-dark(#6a6157,#b0a698);--line:light-dark(#e7dfd3,#332c24);--field:light-dark(#f2ece2,#221d17);--main:#4b3bff;--band:#2b2118;--gold:#d9a441;--ok:#1f8a4c;--hot:#d6402f}
 body[data-game=mtg]{--main:#b3361f}
+body[data-game=op]{--main:#1f5fa8}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip;padding-bottom:env(safe-area-inset-bottom)}
@@ -198,6 +199,29 @@ body.deckon .deckbar{outline:2px solid var(--main)}
 .deck .card{grid-template-columns:3.2em minmax(0,1fr) auto}
 .tag{display:inline-block;font-size:12px;border-radius:999px;padding:1px 8px;background:var(--main);color:#fff;margin-inline-start:6px;vertical-align:middle}
 .toDeck{padding:0 10px;font-size:14px}
+.linkish{background:none;border:0;padding:0;min-height:0;font:inherit;font-weight:700;color:inherit;text-align:start;text-decoration:underline dotted;text-underline-offset:3px;cursor:zoom-in}
+.dgrp{margin-top:10px;border-top:1px solid var(--line)}
+.dgrp>summary{padding:10px 0 4px;font-weight:800;font-size:15px;cursor:pointer;list-style:none}
+.dgrp>summary::-webkit-details-marker{display:none}
+.dgrp>summary::before{content:'▸ ';color:var(--main)}.dgrp[open]>summary::before{content:'▾ '}
+.dgrp>summary b{display:inline-block;min-width:1.6em;padding:0 6px;border-radius:999px;background:var(--main);color:#fff;font-size:13px;text-align:center;margin-inline-start:4px}
+.dgrp .dgrp{margin-left:12px;border-top:0}.dgrp .dgrp>summary{font-size:14px;font-weight:700}
+.dgrp.side>summary{color:var(--soft)}
+.statbox{margin-top:12px;border:1px solid var(--line);border-radius:12px;padding:8px 12px}
+.statbox>summary{font-weight:800;cursor:pointer}
+.sblk>summary{list-style:none;cursor:pointer}.sblk>summary::-webkit-details-marker{display:none}
+.sblk>summary h4{display:inline}.sblk>summary::before{content:'▸ ';color:var(--main)}.sblk[open]>summary::before{content:'▾ '}
+.sblk[open]>summary{margin-bottom:6px}
+.dval{margin-top:10px;font-size:14px}
+.ptype{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;font-size:11px;font-weight:800;color:#fff;background:#888;vertical-align:middle;margin:0 1px}
+.colors .ptype{width:40px;height:40px;font-size:15px;min-height:40px;padding:0;border:2px solid transparent}
+.colors .ptype[aria-pressed=true]{border-color:var(--ink);box-shadow:0 0 0 2px var(--main)}
+.tG{background:#3f9d3a}.tR{background:#e2502c}.tW{background:#2f86d6}.tL{background:#e8b90f;color:#222}.tP{background:#8e4fb4}.tF{background:#b8642c}.tD{background:#3b3b52}.tM{background:#8a95a3}.tN{background:#b38b16}.tC{background:#b9b4a7;color:#222}.tY{background:#e47fb4}
+.opc{display:inline-block;width:14px;height:14px;border-radius:50%;vertical-align:middle;margin:0 1px;border:1px solid rgba(0,0,0,.25)}
+.opc.big{width:40px;height:40px;min-height:40px;padding:0;border:2px solid transparent}.opc.big[aria-pressed=true]{border-color:var(--ink);box-shadow:0 0 0 2px var(--main)}
+.oR{background:#d6322e}.oG{background:#16935b}.oU{background:#1f6fc4}.oP{background:#7b3fa8}.oK{background:#222}.oY{background:#e9c41a}
+.sbar i.tG,.sbar i.tR,.sbar i.tW,.sbar i.tL,.sbar i.tP,.sbar i.tF,.sbar i.tD,.sbar i.tM,.sbar i.tN,.sbar i.tC,.sbar i.tY{border-radius:4px}
+.zs .noimg{width:min(70vw,300px);aspect-ratio:488/680;display:grid;place-items:center;border-radius:14px;background:#222;color:#aaa}
 </style>
 </head>
 <body data-game="pkmn">
@@ -207,6 +231,7 @@ body.deckon .deckbar{outline:2px solid var(--main)}
     <div class="tabs" role="group" aria-label="Spiel">
       <button data-game="pkmn" aria-pressed="true">Pokémon</button>
       <button data-game="mtg" aria-pressed="false">Magic</button>
+      <button data-game="op" aria-pressed="false">One Piece</button>
     </div>
   </div>
 </header>
@@ -313,7 +338,7 @@ body.deckon .deckbar{outline:2px solid var(--main)}
   </section>
 
 
-  <footer class="muted">Kartendaten: TCGdex (Pokémon), MTGJSON (Magic), Bilder und Magic-Preise: Scryfall. Inoffizielle Sammler-App, nicht verbunden mit Nintendo, The Pokémon Company oder Wizards of the Coast. Funktioniert nach dem ersten Laden auch offline. <span id="ver"></span></footer>
+  <footer class="muted">Kartendaten: TCGdex (Pokémon), MTGJSON (Magic), punk-records/offizielle Kartenliste (One Piece), Bilder und Magic-Preise: Scryfall. Inoffizielle Sammler-App, nicht verbunden mit Nintendo, The Pokémon Company, Wizards of the Coast oder Bandai. Funktioniert nach dem ersten Laden auch offline. <span id="ver"></span></footer>
 </div>
 </div>
 
@@ -325,6 +350,7 @@ body.deckon .deckbar{outline:2px solid var(--main)}
     <div class="row"><input id="newDeck" placeholder="Name für neues Deck" aria-label="Name für neues Deck" style="flex:1 1 12em"><button class="go" id="btnNewDeck">Deck anlegen</button></div>
     <div class="tools"><input id="deckQ" type="search" placeholder="Decks durchsuchen (Name oder Karte)" aria-label="Decks durchsuchen">
       <select id="deckF" aria-label="Decks filtern"><option value="">alle Decks</option><option value="commander">nur Commander</option><option value="constructed">nur Konstruiert</option><option value="missing">mit fehlenden Karten</option></select></div>
+    <label class="check"><input type="checkbox" id="dPrice"> Preise in den Decks anzeigen</label>
     <div class="row"><button id="deckReset">Suche zurücksetzen</button><span class="muted">Tippe auf ein Deck, um es auf- oder zuzuklappen.</span></div>
     <div id="decks"></div>
   </section>
@@ -336,13 +362,13 @@ body.deckon .deckbar{outline:2px solid var(--main)}
 <div class="wrap">
   <section>
     <h2>Deckbuilder</h2>
-    <p class="muted" id="bNote">Karten nach Stichworten, Typ, Manawert und Farben suchen und in ein Deck legen. Gilt für Magic.</p>
+    <p class="muted" id="bNote"></p>
+    <div class="row" style="margin-top:0"><span class="muted" id="bCountTop" style="flex:1"></span><button id="bReset2">✕ Alle Filter zurücksetzen</button></div>
     <div id="bForm">
-      <div class="row" style="margin-top:0"><span class="muted" id="bCountTop" style="flex:1"></span><button id="bReset2">✕ Alle Filter zurücksetzen</button></div>
       <input id="bName" type="search" placeholder="Kartenname (deutsch oder englisch), z. B. Llanowarelfen" aria-label="Kartenname">
       <input id="bText" type="search" placeholder="Stichworte, z. B. Lifelink; Deathtouch oder &quot;ziehe eine Karte&quot;" aria-label="Stichwort im Regeltext" style="margin-top:8px">
       <p class="muted" style="font-size:12px;margin:4px 2px 0">Mehrere Stichworte mit <b>;</b> trennen – alle müssen vorkommen. In <b>"Anführungszeichen"</b> muss die Wortfolge genau so im Text stehen.</p>
-      <details class="filters" open><summary>Filter: Typ, Farben, Manawert, Format, Edition</summary>
+      <details class="filters" open><summary>Filter: Typ, Farben, Manawert, Format</summary>
       <div class="opts">
         <label>Kartentyp<select id="bType">
           <option value="">alle</option><option value="Creature">Kreatur</option><option value="Instant">Spontanzauber</option><option value="Sorcery">Hexerei</option>
@@ -365,13 +391,54 @@ body.deckon .deckbar{outline:2px solid var(--main)}
       </div>
       <div class="flabel">Formate (erlaubt in mindestens einem der gewählten)</div>
       <div class="cmc" id="bFmts"></div>
-      <div class="flabel">Editionen (Karte in mindestens einer der gewählten gedruckt)</div>
-      <div class="cmc" id="bSetSel"></div>
-      <input id="bSetQ" type="search" placeholder="Edition suchen, z. B. Dominaria oder DMU" aria-label="Edition suchen" style="margin-top:6px">
-      <div id="bSets" class="setlist"></div>
-      <label class="check"><input type="checkbox" id="bOwned"> Nur Karten aus meiner Sammlung</label>
       <label class="check"><input type="checkbox" id="bFit" checked> Nur Karten, die zur Farbidentität des gewählten Commander-Decks passen</label>
       </details>
+    </div>
+    <div id="bFormP" hidden>
+      <input id="bpName" type="search" placeholder="Kartenname (deutsch oder englisch), z. B. Glurak" aria-label="Kartenname">
+      <input id="bpText" type="search" placeholder="Stichworte, z. B. Energie; Ablagestapel oder &quot;ziehe 3 Karten&quot;" aria-label="Stichwort im Kartentext" style="margin-top:8px">
+      <p class="muted" style="font-size:12px;margin:4px 2px 0">Mehrere Stichworte mit <b>;</b> trennen – alle müssen vorkommen. In <b>"Anführungszeichen"</b> muss die Wortfolge genau so im Text stehen.</p>
+      <details class="filters" open><summary>Filter: Art, Typ, Stufe, Format</summary>
+      <div class="opts">
+        <label>Kartenart<select id="bpCat"><option value="">alle</option><option value="P">Pokémon</option><option value="T">Trainer</option><option value="E">Energie</option></select></label>
+        <label>Trainer-Art<select id="bpTT"><option value="">alle</option><option value="Supporter">Unterstützer</option><option value="Item">Item</option><option value="Tool">Ausrüstung</option><option value="Stadium">Stadion</option></select></label>
+        <label>Stufe<select id="bpStage"><option value="">alle</option><option value="Basic">Basis</option><option value="Stage1">Phase 1</option><option value="Stage2">Phase 2</option><option value="s:ex">ex</option><option value="s:V">V</option><option value="VMAX">VMAX</option><option value="VSTAR">VSTAR</option><option value="s:GX">GX</option><option value="s:EX">EX</option><option value="MEGA">Mega</option></select></label>
+        <label>Sortierung<select id="bpSort"><option value="name">nach Name</option><option value="new">neueste zuerst</option><option value="hp">nach KP</option></select></label>
+      </div>
+      <div class="flabel">Pokémon-Typ</div>
+      <div class="colors" id="bpTypes"><button data-v="G" class="ptype tG" aria-pressed="false" aria-label="Pflanze" title="Pflanze">G</button><button data-v="R" class="ptype tR" aria-pressed="false" aria-label="Feuer" title="Feuer">R</button><button data-v="W" class="ptype tW" aria-pressed="false" aria-label="Wasser" title="Wasser">W</button><button data-v="L" class="ptype tL" aria-pressed="false" aria-label="Elektro" title="Elektro">L</button><button data-v="P" class="ptype tP" aria-pressed="false" aria-label="Psycho" title="Psycho">P</button><button data-v="F" class="ptype tF" aria-pressed="false" aria-label="Kampf" title="Kampf">F</button><button data-v="D" class="ptype tD" aria-pressed="false" aria-label="Finsternis" title="Finsternis">D</button><button data-v="M" class="ptype tM" aria-pressed="false" aria-label="Metall" title="Metall">M</button><button data-v="N" class="ptype tN" aria-pressed="false" aria-label="Drache" title="Drache">N</button><button data-v="C" class="ptype tC" aria-pressed="false" aria-label="Farblos" title="Farblos">C</button><button data-v="Y" class="ptype tY" aria-pressed="false" aria-label="Fee" title="Fee">Y</button></div>
+      <div class="flabel">Format (erlaubt in mindestens einem)</div>
+      <div class="cmc" id="bpFmt"><button data-v="1" aria-pressed="false">Standard</button><button data-v="2" aria-pressed="false">Erweitert</button></div>
+      <label class="check"><input type="checkbox" id="bpOne" checked> Je Karte nur die neueste Ausgabe zeigen</label>
+      </details>
+    </div>
+    <div id="bFormO" hidden>
+      <input id="boName" type="search" placeholder="Kartenname (englisch oder japanisch), z. B. Luffy" aria-label="Kartenname">
+      <input id="boText" type="search" placeholder="Stichworte, z. B. [Blocker]; draw oder &quot;K.O. up to 1&quot;" aria-label="Stichwort im Kartentext" style="margin-top:8px">
+      <p class="muted" style="font-size:12px;margin:4px 2px 0">Mehrere Stichworte mit <b>;</b> trennen – alle müssen vorkommen. In <b>"Anführungszeichen"</b> muss die Wortfolge genau so im Text stehen.</p>
+      <details class="filters" open><summary>Filter: Art, Farbe, Kosten, Konter</summary>
+      <div class="opts">
+        <label>Kartenart<select id="boCat"><option value="">alle</option><option value="L">Leader</option><option value="C">Charakter</option><option value="E">Event</option><option value="S">Stage</option></select></label>
+        <label>Konter<select id="boCtr"><option value="">egal</option><option value="0">ohne Konter</option><option value="1000">+1000</option><option value="2000">+2000</option></select></label>
+        <label>Merkmal<input id="boType" placeholder="z. B. Straw Hat Crew"></label>
+        <label>Sortierung<select id="boSort"><option value="cost">nach Kosten</option><option value="name">nach Name</option><option value="power">nach Power</option><option value="id">nach Nummer</option></select></label>
+      </div>
+      <div class="flabel">Farben</div>
+      <div class="colors" id="boColors"><button data-v="R" class="opc big oR" aria-pressed="false" aria-label="Rot" title="Rot"></button><button data-v="G" class="opc big oG" aria-pressed="false" aria-label="Grün" title="Grün"></button><button data-v="U" class="opc big oU" aria-pressed="false" aria-label="Blau" title="Blau"></button><button data-v="P" class="opc big oP" aria-pressed="false" aria-label="Lila" title="Lila"></button><button data-v="K" class="opc big oK" aria-pressed="false" aria-label="Schwarz" title="Schwarz"></button><button data-v="Y" class="opc big oY" aria-pressed="false" aria-label="Gelb" title="Gelb"></button></div>
+      <div class="flabel">Kosten</div>
+      <div class="cmc" id="boCost"><button data-v="0" aria-pressed="false">0</button><button data-v="1" aria-pressed="false">1</button><button data-v="2" aria-pressed="false">2</button><button data-v="3" aria-pressed="false">3</button><button data-v="4" aria-pressed="false">4</button><button data-v="5" aria-pressed="false">5</button><button data-v="6" aria-pressed="false">6</button><button data-v="7" aria-pressed="false">7</button><button data-v="8" aria-pressed="false">8</button><button data-v="9" aria-pressed="false">9</button><button data-v="10" aria-pressed="false">10+</button></div>
+      <label class="check"><input type="checkbox" id="boTrig"> Nur Karten mit [Trigger]</label>
+      <label class="check"><input type="checkbox" id="boFit" checked> Nur Karten, die zum Leader des gewählten Decks passen</label>
+      </details>
+    </div>
+    <div id="bShared">
+      <details class="filters" open><summary>Editionen</summary>
+      <div class="flabel">Karte in mindestens einer der gewählten Editionen</div>
+      <div class="cmc" id="bSetSel"></div>
+      <input id="bSetQ" type="search" placeholder="Edition suchen (Name oder Kürzel)" aria-label="Edition suchen" style="margin-top:6px">
+      <div id="bSets" class="setlist"></div>
+      </details>
+      <label class="check"><input type="checkbox" id="bOwned"> Nur Karten aus meiner Sammlung</label>
       <label class="check"><input type="checkbox" id="bImg" checked> Kartenbilder zeigen (braucht Internet)</label>
       <label class="deckpick">Hinzufügen zu<select id="bDeck"></select></label>
       <div class="row"><button id="bReset">Filter zurücksetzen</button><span class="muted" id="bCount"></span></div>
@@ -395,6 +462,6 @@ body.deckon .deckbar{outline:2px solid var(--main)}
 </nav>
 
 <script src="tess/tesseract.min.js"></script>
-<script src="app.js?v=21"></script>
+<script src="app.js?v=22"></script>
 </body>
 </html>

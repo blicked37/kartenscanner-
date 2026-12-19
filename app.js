@@ -25,6 +25,14 @@ const GAMES = {
     zones: [[.03, .02, .94, .2, 'title'], [.02, .78, .78, .2, 'code']],
     fastZones: [[.02, .74, .82, .24, 'code']],
     hint: 'Name oben und Set-Kürzel/Nummer unten in die Kästen halten.'
+  },
+  op: {
+    langs: ['Englisch', 'Japanisch', 'Sonstige'],
+    vars: ['Normal', 'Parallel', 'Foil'],
+    ocrLangs: 'eng',
+    store: 'kb_op',
+    zones: [[.4, .87, .6, .13, 'code'], [.2, .82, .8, .18, 'code']],
+    hint: 'Kartennummer unten rechts (z. B. OP01-001) muss im Rahmen gut lesbar sein.'
   }
 };
 let game = 'pkmn';
@@ -38,8 +46,20 @@ const RAR_M = { c: 'Common', u: 'Uncommon', r: 'Rare', m: 'Mythic', s: 'Special'
 
 async function loadDB(g) {
   if (DB[g]) return DB[g];
-  const d = await (await fetch('data/' + (g === 'pkmn' ? 'pokemon' : 'magic') + '.json')).json();
-  if (g === 'pkmn') {
+  const d = await (await fetch('data/' + ({ pkmn: 'pokemon', mtg: 'magic', op: 'onepiece' })[g] + '.json')).json();
+  if (g === 'op') {
+    const sets = d.sets.map(([code, en, jp]) => ({ id: code, code, en, jp, de: en || jp, date: '' }));
+    const cards = d.cards.map(r => ({ id: r[0], cat: r[1], col: r[2], cost: r[3], pow: r[4], ctr: r[5], attr: r[6], en: r[7], jp: r[8], tyEn: r[9], tyJp: r[10], fxEn: r[11], fxJp: r[12], trEn: r[13], trJp: r[14], blk: r[15], sets: new Set() }));
+    for (const c of cards) { c.nameHay = norm(c.en) + ' ' + String(c.jp || '').toLowerCase() + ' ' + norm(c.id); c.hay = (c.fxEn + ' ' + c.fxJp + ' ' + (c.trEn ? '[trigger] ' + c.trEn : '') + ' ' + c.trJp).toLowerCase(); }
+    const prints = d.prints.map(([fid, ci, si, rar, img]) => ({ fid, card: cards[ci], set: sets[si], rar, img, base: cards[ci].id }));
+    const byBase = new Map(cards.map(c => [c.id, c])), byBaseP = new Map(), bySet = new Map();
+    for (const p of prints) {
+      p.card.sets.add(p.set.code);
+      if (!byBaseP.has(p.base)) byBaseP.set(p.base, []); byBaseP.get(p.base).push(p);
+      if (!bySet.has(p.set.code)) bySet.set(p.set.code, []); bySet.get(p.set.code).push(p);
+    }
+    DB.op = { sets, cards, prints, byBase, byBaseP, bySet, codes: new Set(sets.map(s => s.code)), count: prints.length };
+  } else if (g === 'pkmn') {
     const sets = d.sets;
     const digits = s => { const m = String(s).match(/\d+/); return m ? +m[0] : NaN; };
     const cards = d.cards.map(c => ({ set: sets[c[0]], id: c[1], de: c[2], en: c[3], rar: c[4], var: c[5] ? c[5].split('|') : [], num: digits(c[1]), pre: (String(c[1]).match(/^[A-Za-z]*/) || [''])[0].toUpperCase() }));
@@ -73,7 +93,26 @@ function hitFromM(p) { // Magic
   const FIN = { n: 'Normal', f: 'Foil', e: 'Etched Foil' };
   return { uid: p.set.code + ':' + p.nr, de: p.name.de, en: p.name.en, edition: p.set.de || p.set.en, edition_en: p.set.en, setcode: p.set.code, serie: '', nummer: p.nr, seltenheit: RAR_M[p.rar] || '', year: (p.set.date || '').slice(0, 4), date: p.set.date || '', vars: ['n', 'f', 'e'].filter(c => p.fin.includes(c)).map(c => FIN[c]) };
 }
+function hitFromO(p) { // One Piece
+  const RAR = { Common: 'C', Uncommon: 'UC', Rare: 'R', SuperRare: 'SR', SecretRare: 'SEC', Leader: 'L', Special: 'SP', TreasureRare: 'TR', Promo: 'P' };
+  const alt = /_p\d/.test(p.fid);
+  return { uid: p.fid, de: '', en: p.card.en || p.card.jp, jp: p.card.jp, edition: p.set.en || p.set.jp, edition_en: p.set.en || p.set.jp, setcode: p.set.code, serie: '', nummer: p.base, seltenheit: (RAR[p.rar] || p.rar) + (alt ? ' · Parallel' : ''), year: '', date: '', vars: alt ? ['Parallel'] : ['Normal', 'Foil'], alt };
+}
 const byDate = (a, b) => (b.date || '').localeCompare(a.date || '');
+/* ---- One Piece: Kartennummer lesen (z. B. OP01-001, ST10-005, EB02-010, P-042) ---- */
+function oParse(text) {
+  const D = DB.op;
+  let T = text.toUpperCase().replace(/[|\\]/g, ' ').replace(/[–—_]/g, '-').replace(/\b0P(?=[\dO])/g, 'OP').replace(/\b5T(?=[\dO])/g, 'ST').replace(/\bE8(?=[\dO])/g, 'EB');
+  for (let k = 0; k < 3; k++) T = T.replace(/(?<=(?:OP|ST|EB|PRB|P|-|\d))O(?=[\dO-])|(?<=\d)O/g, '0');
+  const bases = new Set(); let m;
+  const re = /\b(OP|ST|EB|PRB)\s?-?\s?(\d{2})\s?-\s?(\d{3})\b/g;
+  while ((m = re.exec(T))) bases.add(m[1] + m[2] + '-' + m[3]);
+  const re2 = /\bP\s?-\s?(\d{3})\b/g; while ((m = re2.exec(T))) bases.add('P-' + m[1]);
+  if (!bases.size) { const re3 = /\b(OP|ST|EB|PRB)\s?(\d{2})\s?(\d{3})\b/g; while ((m = re3.exec(T))) bases.add(m[1] + m[2] + '-' + m[3]); }
+  let list = []; for (const b of bases) list.push(...(D.byBaseP.get(b) || []).map(hitFromO));
+  list.sort((a, b) => (a.alt - b.alt) || a.uid.localeCompare(b.uid));
+  return { list, sure: list.length === 1 ? list[0] : null, lang: '' };
+}
 
 /* ---- Pokémon: Nummer lesen ---- */
 function pMatch(pre, n, total, code) {
@@ -174,14 +213,14 @@ function decks(g = game) {
 function persistDecks(g = game) { try { localStorage.setItem('kb_decks_' + g, JSON.stringify(decks(g))); } catch { msg('Speichern auf dem Gerät ging nicht.', true); } }
 const activeDeck = () => decks().find(d => d.id === $('optDeck').value) || null;
 function deckAdd(d, k, c, n = 1) {
-  const e = d.cards[k] || { anzahl: 0, name: c.name, name_en: c.name_en, setcode: c.setcode, nummer: c.nummer, edition: c.edition };
+  const e = d.cards[k] || { anzahl: 0, name: c.name, name_en: c.name_en, setcode: c.setcode, nummer: c.nummer, edition: c.edition, ...(c.uid ? { uid: c.uid } : {}), ...(c.sprache ? { sprache: c.sprache } : {}) };
   e.anzahl += n; d.cards[k] = e;
 }
 let lastAdd = null, lastLang = '';
 const langPref = () => $('optLang').value === 'auto' ? (lastLang || 'Deutsch') : $('optLang').value;
 function addCard(h, opts = {}) {
   const lang = opts.lang || langPref();
-  const variante = opts.variante || $('optVar').value;
+  const variante = opts.variante || (game === 'op' && h.alt ? 'Parallel' : (game === 'op' && $('optVar').value === 'Parallel' ? 'Normal' : $('optVar').value));
   const name = (lang === 'Deutsch' && h.de) ? h.de : (h.en || h.de);
   const c = { uid: h.uid, name, name_en: h.en, name_de: h.de, edition: h.edition, edition_en: h.edition_en, setcode: h.setcode, serie: h.serie, nummer: h.nummer, seltenheit: h.seltenheit, variante, sprache: lang };
   const k = keyOf(c), C = coll(), old = C[k]?.anzahl || 0;
@@ -231,17 +270,19 @@ function uidOf(g, c) {
   if (c.uid) return c.uid;
   const D = DB[g]; if (!D) return '';
   if (g === 'mtg') return c.setcode && c.nummer ? c.setcode + ':' + c.nummer : '';
+  if (g === 'op') return c.nummer || '';
   const hit = D.cards.find(x => (x.set.de || x.set.en) === c.edition && hitFromP(x).nummer === c.nummer);
   return hit ? hit.set.id + ':' + hit.id : '';
 }
 /* schlichter Such-Link ohne Werbe- und Weiterleitungsanhängsel */
 function cmLink(g, c) {
   const name = String(c.name_en || c.name || '').replace(/\s+/g, ' ').trim();
-  return 'https://www.cardmarket.com/de/' + (g === 'mtg' ? 'Magic' : 'Pokemon') + '/Products/Search?searchString=' + encodeURIComponent(name);
+  return 'https://www.cardmarket.com/de/' + ({ mtg: 'Magic', pkmn: 'Pokemon', op: 'OnePiece' })[g] + '/Products/Search?searchString=' + encodeURIComponent(g === 'op' ? (c.nummer || name) : name);
 }
 async function getJSON(url) { const r = await fetch(url, { headers: { Accept: 'application/json' } }); if (!r.ok) throw new Error(r.status); return r.json(); }
 async function fetchPrice(g, c) {
   try {
+    if (g === 'op') return null;
     const uid = uidOf(g, c); if (!uid) return null;
     const [a, b] = uid.split(':');
     if (g === 'pkmn') {
@@ -261,6 +302,7 @@ async function fetchPrice(g, c) {
 let priceRun = false;
 $('btnPrices').addEventListener('click', async () => {
   if (priceRun) { priceRun = false; return; }
+  if (game === 'op') { $('priceMsg').textContent = 'Für One Piece gibt es leider noch keine kostenlose Preisquelle.'; return; }
   if (!navigator.onLine) { $('priceMsg').textContent = 'Keine Internetverbindung.'; return; }
   const g = game; await loadDB(g);
   const C = coll(g), keys = Object.keys(C);
@@ -285,7 +327,7 @@ function hitHTML(h, i) {
   const lang = langPref(), show = (lang === 'Deutsch' && h.de) ? h.de : (h.en || h.de);
   const other = show !== h.en && h.en ? ' <small style="display:inline">(' + esc(h.en) + ')</small>' : '';
   return `<button class="hit" data-h="${i}"><span class="nr">${h.setcode ? esc(h.setcode) + '<br>' : ''}${esc(h.nummer)}</span>
-    <span>${esc(show)}${other}<small>${esc(h.edition)} · ${esc(h.year)}${h.seltenheit ? ' · ' + esc(h.seltenheit) : ''}</small></span><span class="plus" aria-hidden="true">+</span></button>`;
+    <span>${esc(show)}${other}<small>${esc([h.edition, h.year, h.seltenheit].filter(Boolean).join(' · '))}</small></span><span class="plus" aria-hidden="true">+</span></button>`;
 }
 let hitList = [], foundList = [];
 function showHits(list, note) {
@@ -310,6 +352,11 @@ function doFind() {
     const m = raw.toLowerCase().match(/^([a-z]{0,3})\s*(\d{1,3})\s*\/\s*(\d{1,3})$/);
     if (m) res = pMatch(m[1].toUpperCase(), +m[2], +m[3], m[1].toUpperCase());
     else { const w = raw.toLowerCase().split(/\s+/); res = D.cards.filter(c => { const s = (c.de + ' ' + c.en + ' ' + c.set.de + ' ' + c.set.en + ' ' + c.set.code + ' ' + c.id).toLowerCase(); return w.every(x => s.includes(x)); }).map(hitFromP).sort(byDate); }
+  } else if (game === 'op') {
+    const U = raw.toUpperCase().replace(/\s+/g, ''), m = U.match(/^(OP|ST|EB|PRB|P)(\d{2})?-?(\d{3})$/);
+    if (m) res = (D.byBaseP.get(m[1] + (m[2] || '') + '-' + m[3]) || []).map(hitFromO);
+    else if (D.codes.has(U)) res = (D.bySet.get(U) || []).slice().sort((a, b) => a.fid.localeCompare(b.fid)).map(hitFromO);
+    else { const w = raw.toLowerCase().split(/\s+/); res = D.prints.filter(p => { const s = (p.card.en + ' ' + p.card.jp + ' ' + p.set.en + ' ' + p.set.jp + ' ' + p.fid).toLowerCase(); return w.every(x => s.includes(x)); }).map(hitFromO); }
   } else {
     const U = raw.toUpperCase(), m = U.match(/^([A-Z0-9]{2,5})\s+(\d{1,4}[A-Z]?)$/);
     if (m && D.codes.has(m[1])) res = (D.bySet.get(m[1]) || []).filter(p => p.num === parseInt(m[2], 10)).map(hitFromM);
@@ -381,13 +428,14 @@ $('list').addEventListener('click', e => {
 /* Edition prüfen: alle Karten einer Edition, vorhandene und fehlende */
 function setsOf(g = game) {
   const D = DB[g]; if (!D) return [];
-  return g === 'pkmn' ? D.sets.map(st => ({ id: st.id, label: st.de || st.en, code: st.code || '', date: st.date || '', n: st.n }))
-    : D.sets.map(st => ({ id: st.code, label: st.de || st.en, code: st.code, date: st.date || '' }));
+  if (g === 'op') return D.sets.map(st => ({ id: st.code, label: st.en || st.jp, alt: st.jp, code: st.code, date: '' }));
+  return g === 'pkmn' ? D.sets.map(st => ({ id: st.id, label: st.de || st.en, alt: st.en, code: st.code || '', date: st.date || '', n: st.n }))
+    : D.sets.map(st => ({ id: st.code, label: st.de || st.en, alt: st.en, code: st.code, date: st.date || '' }));
 }
 function fillSetPick() {
   const all = setsOf(), C = Object.values(coll()), keep = $('setPick').value;
   const owned = new Set(C.map(c => (c.setcode || '') + '|' + (c.edition || '')));
-  const mine = all.filter(st => owned.has(st.code + '|' + st.label) || C.some(c => c.setcode && c.setcode === st.code && game === 'mtg') || C.some(c => c.edition === st.label));
+  const mine = all.filter(st => owned.has(st.code + '|' + st.label) || C.some(c => c.setcode && c.setcode === st.code && game !== 'pkmn') || C.some(c => c.edition === st.label));
   const rest = all.filter(st => !mine.includes(st)).sort((a, b) => b.date.localeCompare(a.date));
   const opt = st => `<option value="${esc(st.id)}">${esc(st.label)}${st.code ? ' (' + esc(st.code) + ')' : ''}${st.date ? ' · ' + esc(st.date.slice(0, 4)) : ''}</option>`;
   $('setPick').innerHTML = (mine.length ? '<optgroup label="Aus meiner Sammlung">' + mine.sort((a, b) => a.label.localeCompare(b.label, 'de')).map(opt).join('') + '</optgroup>' : '') + '<optgroup label="Alle Editionen">' + rest.map(opt).join('') + '</optgroup>';
@@ -395,17 +443,17 @@ function fillSetPick() {
 }
 function renderSetView() {
   const D = DB[game], id = $('setPick').value; if (!D || !id) { $('setView').innerHTML = ''; return; }
-  const hits = game === 'pkmn' ? D.cards.filter(c => c.set.id === id).map(hitFromP) : (D.bySet.get(id) || []).map(hitFromM);
+  const hits = game === 'pkmn' ? D.cards.filter(c => c.set.id === id).map(hitFromP) : game === 'op' ? (D.bySet.get(id) || []).map(hitFromO) : (D.bySet.get(id) || []).map(hitFromM);
   hits.sort((a, b) => nrVal(a.nummer) - nrVal(b.nummer) || String(a.nummer).localeCompare(String(b.nummer)));
   const have = new Map();
   for (const c of Object.values(coll())) {
-    const k = (game === 'mtg' ? c.setcode : c.edition) + '|' + c.nummer;
+    const k = (game !== 'pkmn' ? c.setcode : c.edition) + '|' + c.nummer + (game === 'op' && c.variante === 'Parallel' ? '|p' : '');
     have.set(k, (have.get(k) || 0) + (+c.anzahl || 0));
   }
   const onlyMiss = $('onlyMissing').checked, lang = langPref();
   let got = 0;
   const rows = hits.map((h, i) => {
-    const n = have.get((game === 'mtg' ? h.setcode : h.edition) + '|' + h.nummer) || 0; if (n) got++;
+    const n = have.get((game !== 'pkmn' ? h.setcode : h.edition) + '|' + h.nummer + (h.alt ? '|p' : '')) || 0; if (n) got++;
     if (onlyMiss && n) return '';
     const name = (lang === 'Deutsch' && h.de) ? h.de : (h.en || h.de);
     return `<div class="card${n ? '' : ' miss'}"><span class="nr">${esc(h.nummer)}</span><span><span class="nm">${esc(name)}</span><br><span class="muted">${esc(h.seltenheit)}</span></span>
@@ -443,7 +491,7 @@ $('optDeck').addEventListener('change', () => {
   renderDecks(); renderColl(); try { localStorage.setItem('kb_deck_' + game, lastDeckPick); } catch {}
 });
 function createDeck(name) {
-  const d = { id: 'd' + Date.now().toString(36), name, cards: {} };
+  const d = { id: 'd' + Date.now().toString(36), name, cards: {}, format: ({ pkmn: 'standard', op: 'std' })[game] || '' };
   decks().push(d); persistDecks();
   fillDeckPick(d.id); try { localStorage.setItem('kb_deck_' + game, d.id); } catch {}
   renderDecks(); renderColl();
@@ -460,48 +508,184 @@ $('btnNewDeck').addEventListener('click', () => {
   createDeck(name); $('newDeck').value = '';
 });
 $('newDeck').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnNewDeck').click(); });
-function deckText(d) {
-  return Object.values(d.cards).sort((a, b) => String(a.name).localeCompare(String(b.name), 'de'))
-    .map(c => game === 'mtg' ? (c.setcode ? `${c.anzahl} ${c.name_en || c.name} (${c.setcode}) ${c.nummer}` : `${c.anzahl} ${c.name_en || c.name}`) : `${c.anzahl} ${c.name} ${c.setcode || ''} ${c.nummer}`.replace(/\s+/g, ' ')).join('\n');
-}
-/* ---------- Magic-Regeln und Statistik ---------- */
-const FORMATS = { '': 'freies Deck', constructed: 'Konstruiert (60 Karten, max. 4 gleiche)', commander: 'Commander (100 Karten, je 1×, Farbidentität)' };
+/* ================= Karteninfos je Spiel (für Decks und Deckbau) ================= */
+const FORMATS_G = {
+  mtg: { '': 'freies Deck', constructed: 'Konstruiert (60 Karten, max. 4 gleiche)', commander: 'Commander (100 Karten, je 1×, Farbidentität)' },
+  pkmn: { '': 'freies Deck', standard: 'Standard (60 Karten, max. 4 gleiche, aktuelle Regulation-Zeichen)', expanded: 'Erweitert (60 Karten, ab Schwarz & Weiß)' },
+  op: { '': 'freies Deck', std: 'Standard (1 Leader + 50 Karten, max. 4 gleiche, Leader-Farben)' }
+};
+const FORMATS = FORMATS_G.mtg;
 const oraFor = c => (ORA && c?.name_en) ? ORA.byEn.get(c.name_en) || null : null;
 const isBasic = o => !!o && (/\bBasic\b/.test(o.tEn) || /A deck can have any number of cards named/i.test(o.xEn));
+/* Pokémon-Texte (Typen, Attacken, Legalität) */
+let PKO = null, pkLoading = null;
+async function loadPkText() {
+  if (PKO) return PKO;
+  if (!pkLoading) pkLoading = (async () => {
+    await loadDB('pkmn');
+    if ($('bCount')) $('bCount').textContent = 'Lade Kartentexte (nur beim ersten Mal) …';
+    const j = await (await fetch('data/pokemon_oracle.json')).json(), D = DB.pkmn, byUid = new Map();
+    D.cards.forEach((c, i) => {
+      byUid.set(c.set.id + ':' + c.id, i);
+      const r = j.o[i]; if (!r) return;
+      c.o = { cat: r[0], hp: r[1], types: r[2], stage: r[3], tt: r[4], et: r[5], reg: r[6], leg: r[7], ret: r[8], weak: r[9], xEn: r[10], xDe: r[11], evEn: r[12], evDe: r[13], sfx: r[14], serie: j.serie[c.set.id] || '' };
+      c.hay = (r[10] + ' ' + r[11]).toLowerCase(); c.nameHay = norm(c.en) + ' ' + norm(c.de || '');
+    });
+    PKO = { byUid }; return PKO;
+  })();
+  try { return await pkLoading; } catch (e) { pkLoading = null; throw e; }
+}
+async function loadText(g = game) { if (g === 'mtg') return loadOracle(); if (g === 'pkmn') return loadPkText(); return loadDB('op'); }
+const textReady = (g = game) => g === 'mtg' ? !!ORA : g === 'pkmn' ? !!PKO : !!DB.op;
+const PT = { G: 'Pflanze', R: 'Feuer', W: 'Wasser', L: 'Elektro', P: 'Psycho', F: 'Kampf', D: 'Finsternis', M: 'Metall', Y: 'Fee', N: 'Drache', C: 'Farblos' };
+const PT_EN = { Grass: 'G', Fire: 'R', Water: 'W', Lightning: 'L', Psychic: 'P', Fighting: 'F', Darkness: 'D', Metal: 'M', Fairy: 'Y', Dragon: 'N' };
+const PSTAGE = { Basic: 'Basis', Stage1: 'Phase 1', Stage2: 'Phase 2', VMAX: 'VMAX', VSTAR: 'VSTAR', MEGA: 'Mega', BREAK: 'TURBO', 'LEVEL-UP': 'LV.X', 'V-UNION': 'V-UNION', RESTORED: 'Fossil', Baby: 'Baby' };
+const PTT = { Supporter: 'Unterstützer', Item: 'Item', Tool: 'Ausrüstung', Stadium: 'Stadion' };
+const OPC = { R: 'Rot', G: 'Grün', U: 'Blau', P: 'Lila', K: 'Schwarz', Y: 'Gelb' };
+const OPCAT = { L: 'Leader', C: 'Charakter', E: 'Event', S: 'Stage' };
+function pkCardOf(c) {
+  if (!DB.pkmn) return null;
+  const uid = c.uid || uidOf('pkmn', c); if (!uid) return null;
+  const i = PKO?.byUid.get(uid); if (i != null) return DB.pkmn.cards[i];
+  const [s, id] = uid.split(':'); return DB.pkmn.cards.find(x => x.set.id === s && x.id === id) || null;
+}
+const pkImg = (x, size = 'high') => {
+  if (!x) return { src: '', alt: '' };
+  const se = x.o?.serie || '', base = l => `https://assets.tcgdex.net/${l}/${se}/${x.set.id}/${x.id}/${size}.webp`;
+  return { src: base(langPref() === 'Deutsch' ? 'de' : 'en'), alt: base('en') };
+};
+const opBase = c => String(c.nummer || c.uid || '').replace(/_.*$/, '');
+const opCardOf = c => DB.op?.byBase.get(opBase(c)) || null;
+const opImg = (fid, jp) => fid ? { src: `https://${jp ? 'www' : 'en'}.onepiece-cardgame.com/images/cardlist/card/${fid}.png`, alt: `https://${jp ? 'en' : 'www'}.onepiece-cardgame.com/images/cardlist/card/${fid}.png` } : { src: '', alt: '' };
+function opImgFor(c) {
+  const card = opCardOf(c); if (!card) return { src: '', alt: '' };
+  const fid = /_p\d/.test(c.uid || '') ? c.uid : card.id;
+  const pr = DB.op.prints.find(p => p.fid === fid);
+  const jp = c.sprache === 'Japanisch' || (pr && !(pr.img & 1));
+  return opImg(fid, jp);
+}
+/* Besitz zählt je Spiel nach Name (Magic, Pokémon) bzw. Kartennummer (One Piece) */
+const ownKey = (c, g = game) => g === 'op' ? opBase(c) : (c.name_en || c.name || '');
+/* Gruppe einer Deckkarte */
+const GROUPS = {
+  mtg: [['cmd', 'Commander'], ['crea', 'Kreaturen'], ['art', 'Artefakte'], ['ench', 'Verzauberungen'], ['pw', 'Planeswalker'], ['inst', 'Spontanzauber'], ['sorc', 'Hexereien'], ['battle', 'Kämpfe'], ['land', 'Länder'], ['other', 'Sonstige'], ['side', 'Sideboard']],
+  pkmn: [['poke', 'Pokémon'], ['trainer', 'Trainer', [['sup', 'Unterstützer'], ['item', 'Items'], ['tool', 'Ausrüstung'], ['stad', 'Stadien'], ['tro', 'Sonstige Trainer']]], ['energy', 'Energie'], ['other', 'Sonstige']],
+  op: [['leader', 'Leader'], ['char', 'Charaktere'], ['event', 'Events'], ['stage', 'Stages'], ['other', 'Sonstige']]
+};
+function grpOf(c, g = game, d) {
+  if (g === 'mtg') {
+    const o = oraFor(c); if (!o) return 'other';
+    const t = o.tEn.split('—')[0];
+    for (const [re, id] of [[/\bCreature\b/, 'crea'], [/\bPlaneswalker\b/, 'pw'], [/\bBattle\b/, 'battle'], [/\bLand\b/, 'land'], [/\bArtifact\b/, 'art'], [/\bEnchantment\b/, 'ench'], [/\bInstant\b/, 'inst'], [/\bSorcery\b/, 'sorc']]) if (re.test(t)) return id;
+    return 'other';
+  }
+  if (g === 'pkmn') {
+    const x = pkCardOf(c), o = x?.o; if (!o) return 'other';
+    if (o.cat === 'P') return 'poke'; if (o.cat === 'E') return 'energy';
+    return { Supporter: 'sup', Item: 'item', Tool: 'tool', Stadium: 'stad' }[o.tt] || 'tro';
+  }
+  const x = opCardOf(c); if (!x) return 'other';
+  return { L: 'leader', C: 'char', E: 'event', S: 'stage' }[x.cat] || 'other';
+}
+function imgFor(c, g = game) {
+  if (g === 'mtg') {
+    const o = oraFor(c), alt = o ? cardImg(o) : { src: '', alt: '' };
+    if (c.setcode && c.nummer) {
+      const u = `https://api.scryfall.com/cards/${encodeURIComponent(c.setcode.toLowerCase())}/${encodeURIComponent(c.nummer)}`;
+      return { src: u + (c.sprache === 'Deutsch' ? '/de' : '') + '?format=image&version=normal', alt: alt.src || u + '?format=image&version=normal' };
+    }
+    return alt;
+  }
+  if (g === 'pkmn') return pkImg(pkCardOf(c));
+  return opImgFor(c);
+}
+const mainN = d => Object.values(d.cards).reduce((s, c) => s + c.anzahl, 0);
+const sideN = d => Object.values(d.side || {}).reduce((s, c) => s + c.anzahl, 0);
+const allEntries = d => [...Object.entries(d.cards).map(([k, c]) => [k, c, false]), ...Object.entries(d.side || {}).map(([k, c]) => [k, c, true])];
+
+/* ---------- Regeln ---------- */
 function deckIdentity(d) {
   const ks = d.commander || []; if (!ks.length) return null;
   const set = new Set(); for (const k of ks) { const o = oraFor(d.cards[k]); if (o) for (const x of o.id) set.add(x); }
   return set;
 }
+function opLeader(d) { for (const c of Object.values(d.cards)) { const x = opCardOf(c); if (x && x.cat === 'L') return x; } return null; }
+const pkBasicEnergy = x => x?.o?.cat === 'E' && x.o.et === 'Normal';
 /* darf diese Karte (noch einmal) ins Deck? liefert Begründung oder '' */
 function ruleBlock(d, c, add = 1) {
-  if (game !== 'mtg' || !d?.format) return '';
-  const o = oraFor(c); if (!o) return '';
-  const have = Object.values(d.cards).filter(x => x.name_en === c.name_en).reduce((s, x) => s + x.anzahl, 0);
-  if (!isBasic(o)) {
-    if (d.format === 'constructed' && have + add > 4) return 'Höchstens 4 gleiche Karten (Playset) – ' + (c.name || c.name_en) + ' ist schon 4× drin.';
-    if (d.format === 'commander' && have + add > 1) return 'Im Commander ist jede Karte nur 1× erlaubt.';
+  if (!d?.format) return '';
+  if (game === 'mtg') {
+    const o = oraFor(c); if (!o) return '';
+    const have = allEntries(d).filter(([, x]) => x.name_en === c.name_en).reduce((s, [, x]) => s + x.anzahl, 0);
+    if (!isBasic(o)) {
+      if (d.format === 'constructed' && have + add > 4) return 'Höchstens 4 gleiche Karten (Playset) – ' + (c.name || c.name_en) + ' ist schon 4× drin.';
+      if (d.format === 'commander' && have + add > 1) return 'Im Commander ist jede Karte nur 1× erlaubt.';
+    }
+    if (d.format === 'commander') { const idn = deckIdentity(d); if (idn && ![...o.id].every(x => idn.has(x))) return (c.name || c.name_en) + ' passt nicht zur Farbidentität des Commanders.'; }
+    return '';
   }
-  if (d.format === 'commander') {
-    const idn = deckIdentity(d);
-    if (idn && ![...o.id].every(x => idn.has(x))) return (c.name || c.name_en) + ' passt nicht zur Farbidentität des Commanders.';
+  if (game === 'pkmn') {
+    const x = pkCardOf(c); if (!x?.o) return '';
+    if (d.format === 'standard' && !(x.o.leg & 1)) return (c.name || x.en) + ' ist im Standard-Format nicht erlaubt.';
+    if (d.format === 'expanded' && !(x.o.leg & 2)) return (c.name || x.en) + ' ist im Format Erweitert nicht erlaubt.';
+    if (pkBasicEnergy(x)) return '';
+    const have = Object.values(d.cards).filter(y => y.name_en === x.en).reduce((s, y) => s + y.anzahl, 0);
+    if (have + add > 4) return 'Höchstens 4 Karten mit dem Namen „' + (c.name || x.en) + '“.';
+    if (/ACE SPEC/i.test(x.rar) && Object.values(d.cards).some(y => /ACE SPEC/i.test(pkCardOf(y)?.rar || '') && y.name_en !== x.en)) return 'Nur 1 ASS-KLASSE-Karte (ACE SPEC) pro Deck.';
+    return '';
   }
+  const x = opCardOf(c); if (!x) return '';
+  const L = opLeader(d);
+  if (x.cat === 'L') return L && L.id !== x.id ? 'Ein Deck hat genau 1 Leader – erst „' + (L.en || L.jp) + '“ entfernen.' : (L ? 'Der Leader ist schon im Deck.' : '');
+  const have = Object.values(d.cards).filter(y => opBase(y) === x.id).reduce((s, y) => s + y.anzahl, 0);
+  if (have + add > 4) return 'Höchstens 4 Karten mit der Nummer ' + x.id + '.';
+  if (L && L.col && ![...x.col].some(k => L.col.includes(k))) return (x.en || x.jp) + ' hat keine Farbe des Leaders.';
   return '';
 }
 function deckIssues(d) {
-  if (game !== 'mtg' || !d.format || !ORA) return [];
-  const out = [], n = Object.values(d.cards).reduce((s, c) => s + c.anzahl, 0);
-  const byName = new Map(); for (const c of Object.values(d.cards)) byName.set(c.name_en, (byName.get(c.name_en) || 0) + c.anzahl);
-  const max = d.format === 'commander' ? 1 : 4;
-  for (const [nm, cnt] of byName) { const o = ORA.byEn.get(nm); if (o && !isBasic(o) && cnt > max) out.push(`${cnt}× ${o.de || nm} (erlaubt: ${max})`); }
-  if (d.format === 'commander') {
-    const idn = deckIdentity(d);
-    if (!idn) out.push('Noch kein Commander gewählt – tippe bei einer legendären Kreatur auf ★.');
-    else for (const c of Object.values(d.cards)) { const o = oraFor(c); if (o && ![...o.id].every(x => idn.has(x))) out.push((o.de || o.en) + ' passt nicht zur Farbidentität'); }
-    if (n !== 100) out.push(n + ' von 100 Karten');
-  } else if (n < 60) out.push(n + ' von mindestens 60 Karten');
+  if (!d.format || !textReady()) return [];
+  const out = [], n = mainN(d);
+  if (game === 'mtg') {
+    const byName = new Map(); for (const [, c] of allEntries(d)) byName.set(c.name_en, (byName.get(c.name_en) || 0) + c.anzahl);
+    const max = d.format === 'commander' ? 1 : 4;
+    for (const [nm, cnt] of byName) { const o = ORA.byEn.get(nm); if (o && !isBasic(o) && cnt > max) out.push(`${cnt}× ${o.de || nm} (erlaubt: ${max})`); }
+    if (d.format === 'commander') {
+      const idn = deckIdentity(d);
+      if (!idn) out.push('Noch kein Commander gewählt – tippe bei einer legendären Kreatur auf ★.');
+      else for (const c of Object.values(d.cards)) { const o = oraFor(c); if (o && ![...o.id].every(x => idn.has(x))) out.push((o.de || o.en) + ' passt nicht zur Farbidentität'); }
+      if (n !== 100) out.push(n + ' von 100 Karten');
+    } else { if (n < 60) out.push(n + ' von mindestens 60 Karten'); if (sideN(d) > 15) out.push('Sideboard: ' + sideN(d) + ' von höchstens 15 Karten'); }
+    return out;
+  }
+  if (game === 'pkmn') {
+    if (n !== 60) out.push(n + ' von 60 Karten');
+    const byName = new Map(); let basic = 0, ace = 0, radiant = 0;
+    for (const c of Object.values(d.cards)) {
+      const x = pkCardOf(c); if (!x?.o) continue;
+      if (!pkBasicEnergy(x)) byName.set(x.en, (byName.get(x.en) || 0) + c.anzahl);
+      if (x.o.cat === 'P' && x.o.stage === 'Basic') basic += c.anzahl;
+      if (/ACE SPEC/i.test(x.rar)) ace += c.anzahl;
+      if (/^Radiant /.test(x.en)) radiant += c.anzahl;
+      if (d.format === 'standard' && !(x.o.leg & 1)) out.push((c.name || x.en) + ' ist nicht Standard-legal');
+      if (d.format === 'expanded' && !(x.o.leg & 2)) out.push((c.name || x.en) + ' ist im Format Erweitert nicht erlaubt');
+    }
+    for (const [nm, cnt] of byName) if (cnt > 4) out.push(`${cnt}× ${nm} (erlaubt: 4)`);
+    if (!basic) out.push('Kein Basis-Pokémon im Deck');
+    if (ace > 1) out.push(ace + ' ASS-KLASSE-Karten (erlaubt: 1)');
+    if (radiant > 1) out.push(radiant + ' Strahlende Pokémon (erlaubt: 1)');
+    return out;
+  }
+  const leaders = Object.values(d.cards).filter(c => opCardOf(c)?.cat === 'L'), L = opLeader(d);
+  const nl = Object.values(d.cards).filter(c => opCardOf(c)?.cat !== 'L').reduce((s, c) => s + c.anzahl, 0);
+  if (!leaders.length) out.push('Noch kein Leader im Deck'); else if (leaders.length > 1 || leaders[0].anzahl > 1) out.push('Mehr als 1 Leader im Deck');
+  if (nl !== 50) out.push(nl + ' von 50 Karten (ohne Leader)');
+  const byNr = new Map(); for (const c of Object.values(d.cards)) { const x = opCardOf(c); if (x && x.cat !== 'L') byNr.set(x.id, (byNr.get(x.id) || 0) + c.anzahl); }
+  for (const [nr, cnt] of byNr) if (cnt > 4) out.push(`${cnt}× ${nr} (erlaubt: 4)`);
+  if (L) for (const c of Object.values(d.cards)) { const x = opCardOf(c); if (x && x.cat !== 'L' && ![...x.col].some(k => L.col.includes(k))) out.push((x.en || x.jp) + ' hat keine Farbe des Leaders'); }
   return out;
 }
+
+/* ---------- Statistik (Blöcke einzeln aufklappbar) ---------- */
 const FUNCS = [
   ['Karten ziehen', /\bdraws? (a|an|one|two|three|four|five|x|that many|cards?)\b|draw (a|two|three) cards?/],
   ['Kreaturen entfernen', /(destroy|exile) (up to \w+ )?(another )?target[^.]*creature/],
@@ -521,69 +705,210 @@ const FUNCS = [
   ['Aus dem Friedhof zurückholen', /return[^.]* from (your|a) graveyard/],
   ['Abwerfen lassen', /(target|each) (player|opponent)[^.]* discards?/]
 ];
+const PFUNCS = [
+  ['Karten ziehen', /\bdraw (a|\d+|cards?|until)/],
+  ['Deck durchsuchen', /search your deck/],
+  ['Energie beschleunigen', /attach [^.]*energy[^.]*(from your (deck|discard pile|hand))/],
+  ['Gegnerisches Pokémon tauschen', /switch (in )?(1 of )?your opponent'?s benched/],
+  ['Eigenes Pokémon tauschen', /switch your active pokémon/],
+  ['Heilen', /heal \d+ damage/],
+  ['Aus dem Ablagestapel zurückholen', /from your discard pile[^.]*(into your hand|onto your bench)/],
+  ['Gegner Karten abwerfen lassen / Energie entfernen', /discard (an|\d+) energy from (1 of )?your opponent|opponent discards/],
+  ['Schadensmarken setzen', /damage counters? on/],
+  ['Fähigkeiten blockieren', /(have no abilities|can'?t use abilities)/]
+];
+const OFUNCS = [
+  ['[Blocker]', /\[Blocker\]/], ['[Eile / Rush]', /\[Rush\]/], ['[Doppelangriff]', /\[Double Attack\]/], ['[Verbannen / Banish]', /\[Banish\]/],
+  ['[Beim Spielen]', /\[On Play\]/], ['[Beim Angreifen]', /\[When Attacking\]/], ['[Konter]-Events', /\[Counter\]/], ['[Trigger]', /\[Trigger\]/],
+  ['K.O. von Charakteren', /\bK\.?O\.?\b/], ['Karten ziehen', /\bdraw \d+ cards?/i], ['Ruhen lassen (rest)', /\brest up to/i], ['Zurück auf die Hand / unter das Deck', /return[^.]*(to the owner's hand|hand)|place[^.]*at the bottom of the owner's deck/i], ['DON!! hinzufügen', /add up to \d+ DON!!/i]
+];
 const TYPES_DE = [['Creature', 'Kreaturen'], ['Instant', 'Spontanzauber'], ['Sorcery', 'Hexereien'], ['Artifact', 'Artefakte'], ['Enchantment', 'Verzauberungen'], ['Planeswalker', 'Planeswalker'], ['Battle', 'Kämpfe'], ['Land', 'Länder']];
 const COLOR_DE = { W: 'Weiß', U: 'Blau', B: 'Schwarz', R: 'Rot', G: 'Grün' };
-function deckStats(d) {
-  if (game !== 'mtg' || !ORA) return '';
-  const rows = Object.values(d.cards).map(c => [c, oraFor(c)]).filter(([, o]) => o);
-  if (!rows.length) return '';
-  const curve = new Array(8).fill(0), colors = { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0, M: 0 }, pips = { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 }, types = {};
-  let mvSum = 0, mvN = 0;
-  const funcs = FUNCS.map(([label]) => ({ label, n: 0, names: [] }));
-  for (const [c, o] of rows) {
-    const n = c.anzahl, land = /\bLand\b/.test(o.tEn);
-    if (!land) { curve[Math.min(7, Math.floor(o.cmc))] += n; mvSum += o.cmc * n; mvN += n; }
-    if (!land) { if (!o.col) colors.C += n; else if (o.col.length > 1) colors.M += n; for (const x of o.col) colors[x] += n; }
-    for (const m of (o.cost.match(/\{[^}]+\}/g) || [])) { const t = m.slice(1, -1); for (const x of 'WUBRG') if (t.includes(x)) pips[x] += n; if (t === 'C') pips.C += n; }
-    for (const [en, de] of TYPES_DE) if (new RegExp('\\b' + en + '\\b').test(o.tEn.split('—')[0])) types[de] = (types[de] || 0) + n;
-    const txt = o.xEn.toLowerCase();
-    FUNCS.forEach(([label, re], fi) => { if ((!land || !label.startsWith('Mana')) && re.test(txt)) { funcs[fi].n += n; funcs[fi].names.push((n > 1 ? n + '× ' : '') + (o.de || o.en)); } });
-  }
-  const maxC = Math.max(1, ...curve);
-  const bar = (lab, v, max, cls = '') => `<div class="sbar"><span>${lab}</span><i class="${cls}" style="width:${Math.max(v ? 4 : 0, v / max * 100)}%"></i><b>${v}</b></div>`;
-  const colMax = Math.max(1, ...Object.values(colors)), pipMax = Math.max(1, ...Object.values(pips)), typMax = Math.max(1, ...Object.values(types));
-  const fl = funcs.filter(f => f.n);
-  return `<div class="stats2">
-    <div><h4>Manakurve <small>Ø ${mvN ? (mvSum / mvN).toFixed(2).replace('.', ',') : '–'} (ohne Länder)</small></h4>
-      <div class="curve">${curve.map((v, i) => `<div><b>${v || ''}</b><i style="height:${v / maxC * 100}%"></i><span>${i === 7 ? '7+' : i}</span></div>`).join('')}</div></div>
-    <div><h4>Farben der Karten</h4>${Object.entries(colors).filter(([, v]) => v).map(([k, v]) => bar(k === 'C' ? 'Farblos' : k === 'M' ? 'Mehrfarbig' : COLOR_DE[k], v, colMax, 'c' + k)).join('') || '<p class="muted">–</p>'}</div>
-    <div><h4>Manasymbole in den Kosten</h4>${Object.entries(pips).filter(([, v]) => v).map(([k, v]) => bar(`<span class="sym s${k}">${k === 'C' ? '◇' : k}</span>`, v, pipMax, 'c' + k)).join('') || '<p class="muted">–</p>'}</div>
-    <div><h4>Kartentypen</h4>${Object.entries(types).map(([k, v]) => bar(k, v, typMax)).join('')}</div>
-    ${fl.length ? `<div class="wide"><h4>Was das Deck kann</h4>${fl.map(f => `<details class="fn"><summary><b>${f.n}</b> ${esc(f.label)}</summary><p class="muted">${esc(f.names.join(', '))}</p></details>`).join('')}</div>` : ''}
-  </div>`;
+const sbar = (lab, v, max, cls = '') => `<div class="sbar"><span>${lab}</span><i class="${cls}" style="width:${Math.max(v ? 4 : 0, v / max * 100)}%"></i><b>${v}</b></div>`;
+const bars = (obj, label = k => k, cls = () => '') => { const e = Object.entries(obj).filter(([, v]) => v); const m = Math.max(1, ...e.map(([, v]) => v)); return e.map(([k, v]) => sbar(label(k), v, m, cls(k))).join('') || '<p class="muted">–</p>'; };
+const curveHTML = (arr, labels) => { const m = Math.max(1, ...arr); return `<div class="curve" style="grid-template-columns:repeat(${arr.length},minmax(0,1fr))">${arr.map((v, i) => `<div><b>${v || ''}</b><i style="height:${v / m * 100}%"></i><span>${labels[i]}</span></div>`).join('')}</div>`; };
+function funcBlock(rows, list) {
+  const f = list.map(([label]) => ({ label, n: 0, names: [] }));
+  for (const [n, txt, nm] of rows) list.forEach(([, re], i) => { if (re.test(txt)) { f[i].n += n; f[i].names.push((n > 1 ? n + '× ' : '') + nm); } });
+  const fl = f.filter(x => x.n); if (!fl.length) return '';
+  return fl.map(x => `<details class="fn"><summary><b>${x.n}</b> ${esc(x.label)}</summary><p class="muted">${esc(x.names.join(', '))}</p></details>`).join('');
 }
-const openDecks = new Set();
+function deckStats(d) {
+  const ent = Object.values(d.cards); if (!ent.length || !textReady()) return [];
+  const B = [];
+  if (game === 'mtg') {
+    const rows = ent.map(c => [c, oraFor(c)]).filter(([, o]) => o); if (!rows.length) return [];
+    const curve = new Array(8).fill(0), colors = { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0, M: 0 }, pips = { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 }, types = {}, fr = [];
+    let mvSum = 0, mvN = 0;
+    for (const [c, o] of rows) {
+      const n = c.anzahl, land = /\bLand\b/.test(o.tEn);
+      if (!land) { curve[Math.min(7, Math.floor(o.cmc))] += n; mvSum += o.cmc * n; mvN += n; if (!o.col) colors.C += n; else if (o.col.length > 1) colors.M += n; for (const x of o.col) colors[x] += n; }
+      for (const m of (o.cost.match(/\{[^}]+\}/g) || [])) { const t = m.slice(1, -1); for (const x of 'WUBRG') if (t.includes(x)) pips[x] += n; if (t === 'C') pips.C += n; }
+      for (const [en, de] of TYPES_DE) if (new RegExp('\\b' + en + '\\b').test(o.tEn.split('—')[0])) types[de] = (types[de] || 0) + n;
+      fr.push([n, land ? o.xEn.toLowerCase().replace(/\badd \{[wubrgc]\}/g, '') : o.xEn.toLowerCase(), o.de || o.en]);
+    }
+    B.push({ id: 'curve', t: `Manakurve <small>Ø ${mvN ? (mvSum / mvN).toFixed(2).replace('.', ',') : '–'} (ohne Länder)</small>`, h: curveHTML(curve, ['0', '1', '2', '3', '4', '5', '6', '7+']) });
+    B.push({ id: 'colors', t: 'Farben der Karten', h: bars(colors, k => k === 'C' ? 'Farblos' : k === 'M' ? 'Mehrfarbig' : COLOR_DE[k], k => 'c' + k) });
+    B.push({ id: 'pips', t: 'Manasymbole in den Kosten', h: bars(pips, k => `<span class="sym s${k}">${k === 'C' ? '◇' : k}</span>`, k => 'c' + k) });
+    B.push({ id: 'types', t: 'Kartentypen', h: bars(types) });
+    const fb = funcBlock(fr, FUNCS); if (fb) B.push({ id: 'func', t: 'Was das Deck kann', h: fb, wide: 1 });
+    return B;
+  }
+  if (game === 'pkmn') {
+    const cats = { Pokémon: 0, Trainer: 0, Energie: 0 }, ptypes = {}, stages = {}, tt = {}, en = {}, fr = []; let hp = 0, hpN = 0;
+    for (const c of ent) {
+      const x = pkCardOf(c), o = x?.o; if (!o) continue; const n = c.anzahl;
+      if (o.cat === 'P') {
+        cats['Pokémon'] += n; for (const t of o.types) ptypes[t] = (ptypes[t] || 0) + n;
+        const st = (PSTAGE[o.stage] || o.stage || 'ohne Stufe') + (o.sfx ? ' (' + o.sfx + ')' : ''); stages[st] = (stages[st] || 0) + n;
+        if (o.hp) { hp += o.hp * n; hpN += n; }
+      } else if (o.cat === 'T') { cats.Trainer += n; const k = PTT[o.tt] || 'Sonstige'; tt[k] = (tt[k] || 0) + n; }
+      else { cats.Energie += n; const t = o.et === 'Normal' ? (PT[Object.entries(PT_EN).find(([e]) => x.en.startsWith(e))?.[1]] || 'Basis') + '-Energie' : 'Spezial-Energie'; en[t] = (en[t] || 0) + n; }
+      fr.push([n, o.xEn.toLowerCase(), c.name || x.en]);
+    }
+    B.push({ id: 'cats', t: 'Kartenarten', h: bars(cats) });
+    B.push({ id: 'ptypes', t: `Pokémon nach Typ <small>Ø ${hpN ? Math.round(hp / hpN) : '–'} KP</small>`, h: bars(ptypes, k => `<span class="ptype t${k}">${k}</span> ${PT[k] || k}`, k => 't' + k) });
+    B.push({ id: 'stages', t: 'Entwicklungsstufen', h: bars(stages) });
+    B.push({ id: 'tt', t: 'Trainerkarten', h: bars(tt) });
+    B.push({ id: 'energy', t: 'Energie', h: bars(en) });
+    const fb = funcBlock(fr, PFUNCS); if (fb) B.push({ id: 'func', t: 'Was das Deck kann', h: fb, wide: 1 });
+    return B;
+  }
+  const curve = new Array(11).fill(0), colors = {}, ctr = { 'ohne Konter': 0, '+1000': 0, '+2000': 0 }, pow = {}, types = {}, cats = {}, fr = [];
+  for (const c of ent) {
+    const x = opCardOf(c); if (!x) continue; const n = c.anzahl;
+    if (x.cat === 'L') continue;
+    cats[OPCAT[x.cat]] = (cats[OPCAT[x.cat]] || 0) + n;
+    curve[Math.min(10, x.cost || 0)] += n;
+    for (const k of x.col) colors[k] = (colors[k] || 0) + n;
+    if (x.cat === 'C') { ctr[x.ctr ? '+' + x.ctr : 'ohne Konter'] = (ctr[x.ctr ? '+' + x.ctr : 'ohne Konter'] || 0) + n; const p = x.pow == null ? '–' : (x.pow >= 8000 ? '8000+' : String(x.pow)); pow[p] = (pow[p] || 0) + n; }
+    for (const t of (x.tyEn || x.tyJp || '').split('|').filter(Boolean)) types[t] = (types[t] || 0) + n;
+    fr.push([n, x.fxEn + ' ' + (x.trEn ? '[Trigger]' : ''), x.en || x.jp]);
+  }
+  const top = Object.fromEntries(Object.entries(types).sort((a, b) => b[1] - a[1]).slice(0, 8));
+  B.push({ id: 'curve', t: 'Kostenkurve <small>(ohne Leader)</small>', h: curveHTML(curve, ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10+']) });
+  B.push({ id: 'cats', t: 'Kartenarten', h: bars(cats) });
+  B.push({ id: 'colors', t: 'Farben', h: bars(colors, k => OPC[k] || k, k => 'o' + k) });
+  B.push({ id: 'ctr', t: 'Konterwerte der Charaktere', h: bars(ctr) });
+  B.push({ id: 'pow', t: 'Power der Charaktere', h: bars(Object.fromEntries(Object.entries(pow).sort((a, b) => (parseInt(a[0]) || 0) - (parseInt(b[0]) || 0)))) });
+  B.push({ id: 'types', t: 'Häufigste Merkmale', h: bars(top) });
+  const fb = funcBlock(fr, OFUNCS); if (fb) B.push({ id: 'func', t: 'Was das Deck kann', h: fb, wide: 1 });
+  return B;
+}
+
+/* ---------- Preise in der Deckansicht ---------- */
+function priceFor(k, c) {
+  const C = coll(); if (C[k]?.preis != null) return C[k].preis;
+  if (c.preis != null) return c.preis;
+  const ok = ownKey(c); let best = null;
+  for (const x of Object.values(C)) if (x.preis != null && ownKey(x) === ok && (best == null || x.preis < best)) best = x.preis;
+  return best;
+}
+async function fetchDeckPrice(g, c) {
+  try {
+    if (g === 'mtg') {
+      if (c.setcode && c.nummer) { const p = await fetchPrice('mtg', c); if (p?.preis != null) return p.preis; }
+      const j = await getJSON('https://api.scryfall.com/cards/named?exact=' + encodeURIComponent(c.name_en || c.name));
+      const v = j.prices?.eur ?? j.prices?.eur_foil; return v == null ? null : parseFloat(v);
+    }
+    if (g === 'pkmn') { const x = pkCardOf(c); if (!x) return null; const p = await fetchPrice('pkmn', { ...c, uid: x.set.id + ':' + x.id }); return p?.preis ?? null; }
+  } catch {}
+  return null;
+}
+
+/* ---------- Deckansicht ---------- */
+const openDecks = new Set(), openStats = new Set(), closedBlk = new Set(), closedGrp = new Set();
+const dPrice = () => $('dPrice').checked;
+function deckText(d) {
+  const line = (c, n) => game === 'mtg' ? (c.setcode ? `${n} ${c.name_en || c.name} (${c.setcode}) ${c.nummer}` : `${n} ${c.name_en || c.name}`)
+    : game === 'op' ? `${n}x${opBase(c)}` : `${n} ${c.name_en || c.name} ${c.setcode || ''} ${String(c.nummer || '').replace(/\/.*/, '')}`.replace(/\s+/g, ' ').trim();
+  const out = [];
+  for (const [gid, lab, sub] of GROUPS[game]) {
+    if (gid === 'side') continue;
+    const ids = sub ? sub.map(s => s[0]) : [gid];
+    const cs = Object.values(d.cards).filter(c => ids.includes(gid === 'cmd' ? 'cmd' : grpOf(c)) && !(game === 'mtg' && gid !== 'cmd' && (d.commander || []).some(k => d.cards[k] === c)));
+    const list = gid === 'cmd' ? (d.commander || []).map(k => d.cards[k]).filter(Boolean) : cs;
+    if (!list.length) continue;
+    if (game !== 'op' || true) out.push((game === 'mtg' && gid === 'cmd' ? 'Commander' : lab) + ': ' + list.reduce((s, c) => s + c.anzahl, 0));
+    out.push(...list.sort((a, b) => String(a.name).localeCompare(String(b.name), 'de')).map(c => line(c, c.anzahl)));
+    out.push('');
+  }
+  const side = Object.values(d.side || {});
+  if (side.length) { out.push('Sideboard: ' + sideN(d)); out.push(...side.map(c => line(c, c.anzahl))); }
+  return out.join('\n').trim();
+}
+function cardRowHTML(d, k, c, side, cmd) {
+  const pr = dPrice() ? priceFor(k, c) : null, isOp = game === 'op', x = isOp ? opCardOf(c) : null;
+  const sub = game === 'mtg' ? [c.setcode, c.nummer].filter(Boolean).join(' ')
+    : game === 'pkmn' ? [c.setcode || c.edition, c.nummer].filter(Boolean).join(' ')
+    : [opBase(c), x ? (x.cost != null ? 'Kosten ' + x.cost : '') : '', x ? [...x.col].map(k2 => OPC[k2]).join('/') : ''].filter(Boolean).join(' · ');
+  return `<div class="card" data-k="${esc(k)}"${side ? ' data-side="1"' : ''}><span class="nr">${esc(c.anzahl)}×</span>
+    <span><button class="nm linkish" data-x="view">${cmd ? '★ ' : ''}${esc(c.name)}</button><br><span class="muted">${esc(sub)}</span> ${ownTag(k, c)}${dPrice() ? `<br><span class="price">${pr != null ? eur(pr) + (c.anzahl > 1 ? ' · zus. ' + eur(pr * c.anzahl) : '') : 'kein Preis'}</span>` : ''}</span>
+    <span class="step">${game === 'mtg' && d.format === 'commander' && !side ? `<button data-x="cmd" class="toDeck" aria-label="als Commander markieren" title="Commander">${cmd ? '★' : '☆'}</button>` : ''}${game === 'mtg' ? `<button data-x="side" class="toDeck" title="${side ? 'zurück ins Deck' : 'ins Sideboard'}" aria-label="${side ? 'zurück ins Deck' : 'ins Sideboard'}">${side ? '↑ Deck' : 'SB'}</button>` : ''}<button data-x="-1" aria-label="eine weniger">−</button><button data-x="1" aria-label="eine mehr">+</button></span></div>`;
+}
+function deckOrder(d) {
+  /* Reihenfolge wie in der Ansicht – auch für die Großansicht */
+  const cmd = new Set(d.commander || []), out = [];
+  const sortN = (a, b) => String(a[1].name).localeCompare(String(b[1].name), 'de');
+  const groups = [];
+  for (const [gid, lab, sub] of GROUPS[game]) {
+    if (gid === 'side') { const s = Object.entries(d.side || {}).sort(sortN).map(([k, c]) => ({ k, c, side: true })); groups.push({ gid, lab, items: s }); out.push(...s); continue; }
+    if (gid === 'cmd') { const s = Object.entries(d.cards).filter(([k]) => cmd.has(k)).sort(sortN).map(([k, c]) => ({ k, c })); groups.push({ gid, lab, items: s }); out.push(...s); continue; }
+    if (sub) {
+      const subs = sub.map(([sid, slab]) => ({ gid: sid, lab: slab, items: Object.entries(d.cards).filter(([k, c]) => !cmd.has(k) && grpOf(c) === sid).sort(sortN).map(([k, c]) => ({ k, c })) }));
+      groups.push({ gid, lab, subs }); for (const s of subs) out.push(...s.items); continue;
+    }
+    const s = Object.entries(d.cards).filter(([k, c]) => !cmd.has(k) && grpOf(c) === gid).sort(sortN).map(([k, c]) => ({ k, c }));
+    groups.push({ gid, lab, items: s }); out.push(...s);
+  }
+  return { groups, flat: out };
+}
 function renderDecks() {
-  const act = $('optDeck').value, C = coll(), q = ($('deckQ')?.value || '').trim().toLowerCase(), flt = $('deckF')?.value || '';
-  if (game === 'mtg' && !ORA && decks().length) loadOracle().then(() => renderDecks()).catch(() => {});
+  const act = $('optDeck').value, q = ($('deckQ')?.value || '').trim().toLowerCase(), flt = $('deckF')?.value || '';
+  if (!textReady() && decks().length) loadText(game).then(() => { renderDecks(); }).catch(() => {});
   const list = decks().filter(d => {
-    if (q && !(d.name.toLowerCase().includes(q) || Object.values(d.cards).some(c => String(c.name).toLowerCase().includes(q) || String(c.name_en || '').toLowerCase().includes(q)))) return false;
+    if (q && !(d.name.toLowerCase().includes(q) || allEntries(d).some(([, c]) => String(c.name).toLowerCase().includes(q) || String(c.name_en || '').toLowerCase().includes(q)))) return false;
     if (flt === 'commander' && d.format !== 'commander') return false;
     if (flt === 'constructed' && d.format !== 'constructed') return false;
-    if (flt === 'missing' && !Object.entries(d.cards).some(([k, c]) => ownedFor(k, c) < c.anzahl)) return false;
+    if (flt === 'missing' && !allEntries(d).some(([k, c]) => ownedFor(k, c) < c.anzahl)) return false;
     return true;
   });
+  const sum = (items) => items.reduce((s, it) => s + it.c.anzahl, 0);
   $('decks').innerHTML = list.map(d => {
-    const cs = Object.entries(d.cards), n = cs.reduce((s, [, c]) => s + c.anzahl, 0);
-    const dv = cs.reduce((s, [k, c]) => s + ((C[k]?.preis ?? null) != null ? C[k].preis * c.anzahl : 0), 0);
-    const issues = deckIssues(d), isOpen = openDecks.has(d.id) || (q && cs.length);
-    const idn = d.format === 'commander' ? deckIdentity(d) : null;
-    const cmd = new Set(d.commander || []);
+    const n = mainN(d), sn = sideN(d), ent = allEntries(d);
+    let dv = 0, priced = 0, missV = 0;
+    if (dPrice()) for (const [k, c] of ent) { const p = priceFor(k, c); if (p != null) { dv += p * c.anzahl; priced++; const miss = Math.max(0, c.anzahl - ownedFor(k, c)); missV += p * miss; } }
+    const issues = deckIssues(d), isOpen = openDecks.has(d.id) || (q && ent.length);
+    const idn = game === 'mtg' && d.format === 'commander' ? deckIdentity(d) : null, L = game === 'op' ? opLeader(d) : null;
+    const cmd = new Set(d.commander || []), { groups } = deckOrder(d), st = deckStats(d);
+    const grpHTML = g => {
+      if (g.subs) { const tot = g.subs.reduce((s, x) => s + sum(x.items), 0); if (!tot) return ''; const key = d.id + ':' + g.gid;
+        return `<details class="dgrp" data-g="${esc(key)}"${closedGrp.has(key) ? '' : ' open'}><summary>${esc(g.lab)} <b>${tot}</b></summary>${g.subs.map(grpHTML).join('')}</details>`; }
+      if (!g.items.length) return ''; const key = d.id + ':' + g.gid;
+      return `<details class="dgrp${g.gid === 'side' ? ' side' : ''}" data-g="${esc(key)}"${closedGrp.has(key) ? '' : ' open'}><summary>${esc(g.lab)} <b>${sum(g.items)}</b></summary>${g.items.map(it => cardRowHTML(d, it.k, it.c, !!it.side, cmd.has(it.k))).join('')}</details>`;
+    };
     return `<details class="deck${d.id === act ? ' active' : ''}" data-d="${esc(d.id)}"${isOpen ? ' open' : ''}>
       <summary><span class="dname">${esc(d.name)}${d.id === act ? '<span class="tag">wird befüllt</span>' : ''}${issues.length ? '<span class="tag warn">' + issues.length + ' Hinweis' + (issues.length > 1 ? 'e' : '') + '</span>' : ''}</span>
-        <small>${n} Karten${d.format ? ' · ' + (d.format === 'commander' ? 'Commander' : 'Konstruiert') : ''}${idn ? ' · ' + [...idn].map(x => `<span class="sym s${x}">${x}</span>`).join('') : ''}${dv ? ' · ' + eur(dv) : ''}</small></summary>
-      ${game === 'mtg' ? `<label class="deckpick">Format / Regeln<select data-fmt="1">${Object.entries(FORMATS).map(([k, v]) => `<option value="${k}"${(d.format || '') === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label>` : ''}
+        <small>${n} Karten${sn ? ' + ' + sn + ' Sideboard' : ''}${d.format ? ' · ' + esc((FORMATS_G[game][d.format] || '').split(' (')[0]) : ''}${idn ? ' · ' + [...idn].map(x => `<span class="sym s${x}">${x}</span>`).join('') : ''}${L ? ' · ' + esc(L.en || L.jp) + ' ' + [...L.col].map(k => `<span class="opc o${k}" title="${OPC[k]}"></span>`).join('') : ''}${dPrice() && priced ? ' · ' + eur(dv) : ''}</small></summary>
+      <label class="deckpick">Format / Regeln<select data-fmt="1">${Object.entries(FORMATS_G[game]).map(([k, v]) => `<option value="${k}"${(d.format || '') === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
       ${issues.length ? `<ul class="issues">${issues.slice(0, 12).map(t => `<li>${esc(t)}</li>`).join('')}${issues.length > 12 ? `<li>… und ${issues.length - 12} weitere</li>` : ''}</ul>` : ''}
-      ${deckStats(d)}
-      <h4 style="margin-top:14px">Karten</h4>
-      ${cs.sort((a, b) => (cmd.has(b[0]) - cmd.has(a[0])) || String(a[1].name).localeCompare(String(b[1].name), 'de')).map(([k, c]) => `<div class="card" data-k="${esc(k)}"><span class="nr">${esc(c.anzahl)}×</span>
-        <span><span class="nm">${cmd.has(k) ? '★ ' : ''}${esc(c.name)}</span><br><span class="muted">${esc([c.setcode, c.nummer].filter(Boolean).join(' '))}</span> ${ownTag(k, c)}</span>
-        <span class="step">${d.format === 'commander' ? `<button data-x="cmd" class="toDeck" aria-label="als Commander markieren" title="Commander">${cmd.has(k) ? '★' : '☆'}</button>` : ''}<button data-x="-1" aria-label="eine weniger im Deck">−</button><button data-x="1" aria-label="eine mehr im Deck">+</button></span></div>`).join('') || '<p class="muted">Noch leer. Im Deckbau Karten suchen oder beim Scannen dieses Deck wählen.</p>'}
+      ${dPrice() ? `<div class="dval"><b>Deckwert:</b> ${priced ? eur(dv) : '–'} <span class="muted">(${priced} von ${ent.length} Karten mit Preis${missV ? ' · fehlende Karten: ' + eur(missV) : ''})</span>${game !== 'op' && priced < ent.length ? ' <button data-x="prices" class="toDeck">Fehlende Preise laden</button>' : ''}${game === 'op' ? '<br><span class="muted">Für One Piece gibt es noch keine Preisquelle – Preise kommen nur aus der Sammlung.</span>' : ''}</div>` : ''}
+      ${st.length ? `<details class="statbox" data-st="${esc(d.id)}"${openStats.has(d.id) ? ' open' : ''}><summary>Statistik <span class="muted">(${st.length} Bereiche)</span></summary>
+        <div class="row" style="margin-top:6px"><button class="toDeck" data-x="stall">alle Bereiche auf</button><button class="toDeck" data-x="stnone">alle zu</button></div>
+        <div class="stats2">${st.map(b => `<details class="sblk${b.wide ? ' wide' : ''}" data-b="${esc(d.id + ':' + b.id)}"${closedBlk.has(d.id + ':' + b.id) ? '' : ' open'}><summary><h4>${b.t}</h4></summary>${b.h}</details>`).join('')}</div></details>` : ''}
+      <h4 style="margin-top:14px">Karten <span class="muted" style="font-weight:400">· Name antippen = Kartenbild</span></h4>
+      ${groups.map(grpHTML).join('') || '<p class="muted">Noch leer. Im Deckbau Karten suchen oder beim Scannen dieses Deck wählen.</p>'}
       <div class="row">${d.id === act ? '' : '<button data-x="use">Dieses Deck befüllen</button>'}<button data-x="copy">Deckliste kopieren</button><button data-x="miss">Fehlende kopieren</button><button data-x="ren">Umbenennen</button><button class="del" data-x="del">Deck löschen</button></div>
     </details>`;
   }).join('') || `<p class="muted">${decks().length ? 'Kein Deck passt zur Suche.' : 'Noch keine Decks.'}</p>`;
 }
-$('decks').addEventListener('toggle', e => { const d = e.target.closest?.('details.deck'); if (!d || e.target !== d) return; if (d.open) openDecks.add(d.dataset.d); else openDecks.delete(d.dataset.d); }, true);
+$('decks').addEventListener('toggle', e => {
+  const t = e.target; if (!t.matches?.('details')) return;
+  if (t.matches('details.deck')) { if (t.open) openDecks.add(t.dataset.d); else openDecks.delete(t.dataset.d); }
+  else if (t.matches('details.statbox')) { if (t.open) openStats.add(t.dataset.st); else openStats.delete(t.dataset.st); }
+  else if (t.matches('details.sblk')) { if (t.open) closedBlk.delete(t.dataset.b); else closedBlk.add(t.dataset.b); }
+  else if (t.matches('details.dgrp')) { if (t.open) closedGrp.delete(t.dataset.g); else closedGrp.add(t.dataset.g); }
+}, true);
 $('decks').addEventListener('change', e => {
   if (!e.target.dataset.fmt) return;
   const d = decks().find(x => x.id === e.target.closest('.deck').dataset.d); if (!d) return;
@@ -591,27 +916,43 @@ $('decks').addEventListener('change', e => {
 });
 for (const id of ['deckQ', 'deckF']) $(id).addEventListener(id === 'deckQ' ? 'input' : 'change', renderDecks);
 $('deckReset').addEventListener('click', () => { $('deckQ').value = ''; $('deckF').value = ''; renderDecks(); });
+try { $('dPrice').checked = localStorage.getItem('kb_dprice') === '1'; } catch {}
+$('dPrice').addEventListener('change', () => { try { localStorage.setItem('kb_dprice', $('dPrice').checked ? '1' : '0'); } catch {} renderDecks(); });
 $('decks').addEventListener('click', async e => {
   const b = e.target.closest('button[data-x]'); if (!b) return;
   const box = b.closest('.deck'), d = decks().find(x => x.id === box.dataset.d); if (!d) return;
   const x = b.dataset.x, row = b.closest('.card');
+  if (x === 'stall' || x === 'stnone') { e.preventDefault(); for (const s of box.querySelectorAll('details.sblk')) s.open = x === 'stall'; return; }
   if (row) {
-    const k = row.dataset.k, c = d.cards[k]; if (!c) return;
+    const k = row.dataset.k, side = !!row.dataset.side, box2 = side ? (d.side = d.side || {}) : d.cards, c = box2[k]; if (!c) return;
+    if (x === 'view') { const { flat } = deckOrder(d); openZoomDeck(d, Math.max(0, flat.findIndex(it => it.k === k && !!it.side === side))); return; }
     if (x === 'cmd') {
       d.commander = d.commander || [];
       d.commander = d.commander.includes(k) ? d.commander.filter(y => y !== k) : [...d.commander, k];
       persistDecks(); renderDecks(); return;
     }
+    if (x === 'side') {
+      const to = side ? d.cards : (d.side = d.side || {});
+      to[k] = to[k] || { ...c, anzahl: 0 }; to[k].anzahl++;
+      if (--c.anzahl < 1) { delete box2[k]; if (!side && d.commander) d.commander = d.commander.filter(y => y !== k); }
+      persistDecks(); renderDecks(); return;
+    }
     if (x === '1') {
-      const why = ruleBlock(d, c); if (why) { b.closest('.deck').querySelector('.issues')?.remove(); msgDeck(b, why); return; }
+      const why = side ? '' : ruleBlock(d, c); if (why) { box.querySelector('.issues')?.remove(); msgDeck(b, why); return; }
       c.anzahl++;
       const C = coll(); if (C[k]) { C[k].anzahl = Math.max(C[k].anzahl, deckNeed(k)); persist(); renderColl(); }
-    } else if (--c.anzahl < 1) { delete d.cards[k]; if (d.commander) d.commander = d.commander.filter(y => y !== k); }
+    } else if (--c.anzahl < 1) { delete box2[k]; if (!side && d.commander) d.commander = d.commander.filter(y => y !== k); }
+    persistDecks(); renderDecks(); return;
+  }
+  if (x === 'prices') {
+    if (!navigator.onLine) { b.textContent = 'Kein Internet'; return; }
+    const ent = allEntries(d).filter(([k, c]) => priceFor(k, c) == null); let ok = 0;
+    for (let i = 0; i < ent.length; i++) { b.textContent = 'Lade ' + (i + 1) + ' / ' + ent.length + ' …'; const p = await fetchDeckPrice(game, ent[i][1]); if (p != null) { ent[i][1].preis = p; ent[i][1].preis_datum = Date.now(); ok++; } await sleep(game === 'mtg' ? 110 : 60); }
     persistDecks(); renderDecks(); return;
   }
   if (x === 'use') { $('optDeck').value = d.id; $('optDeck').dispatchEvent(new Event('change')); showPage('scan'); }
   if (x === 'miss') {
-    const txt = Object.entries(d.cards).map(([k, c]) => [c, c.anzahl - ownedFor(k, c)]).filter(([, n]) => n > 0).map(([c, n]) => n + ' ' + (game === 'mtg' ? (c.name_en || c.name) : c.name)).join('\n');
+    const txt = allEntries(d).map(([k, c]) => [c, c.anzahl - ownedFor(k, c)]).filter(([, n]) => n > 0).map(([c, n]) => game === 'op' ? n + 'x' + opBase(c) : n + ' ' + (game === 'mtg' ? (c.name_en || c.name) : c.name)).join('\n');
     try { await navigator.clipboard.writeText(txt || '(nichts fehlt)'); b.textContent = txt ? 'Kopiert ✓' : 'Nichts fehlt 🎉'; } catch { b.textContent = 'Kopieren blockiert'; }
     setTimeout(() => b.textContent = 'Fehlende kopieren', 1800); return;
   }
@@ -628,20 +969,20 @@ $('decks').addEventListener('click', async e => {
   }
 });
 function msgDeck(b, t) { const r = b.closest('.card'); const p = document.createElement('div'); p.className = 'rulemsg'; p.textContent = t; r.after(p); setTimeout(() => p.remove(), 3500); }
-/* Besitz einer Deckkarte: bei gescannten Karten genau dieser Druck, bei Deckbau-Karten jede Ausgabe mit gleichem Namen */
+/* Besitz einer Deckkarte: bei gescannten Karten genau dieser Druck, sonst jede Ausgabe derselben Karte */
 function ownedFor(k, c) {
   const C = coll(); if (C[k]) return C[k].anzahl || 0;
-  if (!c.name_en) return 0;
-  return Object.values(C).filter(x => x.name_en === c.name_en).reduce((s, x) => s + (+x.anzahl || 0), 0);
+  const ok = ownKey(c); if (!ok) return 0;
+  return Object.values(C).filter(x => ownKey(x) === ok).reduce((s, x) => s + (+x.anzahl || 0), 0);
 }
 function ownTag(k, c) {
   const n = ownedFor(k, c);
   return n >= c.anzahl ? `<span class="own2">✓ ${n}× in der Sammlung</span>` : `<span class="miss2">fehlt${n ? ' (' + n + ' von ' + c.anzahl + ' da)' : ''}</span>`;
 }
-/* wie viele Exemplare einer Karte stecken mindestens in einem Deck */
-function deckNeed(k) { return Math.max(0, ...decks().map(d => d.cards[k]?.anzahl || 0)); }
+/* wie viele Exemplare einer Karte stecken mindestens in einem Deck (Deck + Sideboard) */
+function deckNeed(k) { return Math.max(0, ...decks().map(d => (d.cards[k]?.anzahl || 0) + (d.side?.[k]?.anzahl || 0))); }
 
-/* ================= Deckbuilder (Magic) ================= */
+/* ================= Deckbuilder (Magic, Pokémon, One Piece) ================= */
 let ORA = null, oraLoading = null, bOpen = 20;
 /* Sonderkarten, die man nicht in normale Decks spielt (Vanguard, Schemes, Planes, Conspiracies, Dungeons …) */
 const NOT_PLAYABLE = /^(Vanguard|Scheme|Ongoing Scheme|Plane|Phenomenon|Conspiracy|Dungeon|Emblem|Hero|Stickers|Card|Token|Bounty|Attraction)\b/;
@@ -657,7 +998,6 @@ async function loadOracle() {
       nameHay: norm(N[i].en) + ' ' + norm(N[i].de), hay: (o[6] + ' ' + o[7]).toLowerCase() })).filter(c => c.tEn && !NOT_PLAYABLE.test(c.tEn)) };
     ORA.byEn = new Map(ORA.list.map(c => [c.en, c]));
     for (const c of ORA.list) c.sets = new Set((DB.mtg.byName.get(c.i) || []).map(p => p.set.code));
-    fillBSets();
     $('bFmts').innerHTML = ORA.fmt.map((f, b) => `<button data-f="${b}" aria-pressed="false">${FMT_DE[f] || f}</button>`).join('');
     for (const btn of $('bFmts').querySelectorAll('button')) btn.addEventListener('click', () => { btn.setAttribute('aria-pressed', btn.getAttribute('aria-pressed') !== 'true'); bOpen = 20; runBuild(); });
     return ORA;
@@ -673,148 +1013,234 @@ function symHTML(cost) {
     return `<span class="sym ${cls}" title="${esc(t)}">${esc(k.length > 2 ? k.slice(0, 2) : k)}</span>`;
   });
 }
+const ptypeHTML = types => [...(types || '')].map(t => `<span class="ptype t${t}" title="${PT[t] || t}">${t}</span>`).join('');
+const pcostHTML = txt => String(txt || '').replace(/\{([A-Z])\}/g, (_, t) => `<span class="ptype t${t}" title="${PT[t] || t}">${t}</span>`);
+const opcHTML = col => [...(col || '')].map(k => `<span class="opc o${k}" title="${OPC[k] || k}"></span>`).join('');
 function fillBDeck() {
   const v = $('bDeck').value;
   $('bDeck').innerHTML = decks().length ? decks().map(d => `<option value="${esc(d.id)}">Deck „${esc(d.name)}“</option>`).join('') : '<option value="">– erst im Reiter Decks ein Deck anlegen –</option>';
   if (decks().some(d => d.id === v)) $('bDeck').value = v; else if (activeDeck()) $('bDeck').value = activeDeck().id;
 }
+const BNOTE = {
+  mtg: 'Karten nach Stichworten, Typ, Manawert, Farben und Editionen suchen und in ein Deck legen. Karten, die du nicht besitzt, werden im Deck als „fehlt“ markiert.',
+  pkmn: 'Pokémon-, Trainer- und Energiekarten nach Typ, Stufe, Format und Editionen suchen und in ein Deck legen.',
+  op: 'One-Piece-Karten nach Farbe, Kosten, Konter, Merkmal und Editionen suchen. Mit „passt zum Leader“ siehst du nur Karten, die ins gewählte Deck dürfen.'
+};
 async function openBuilder() {
-  const mtg = game === 'mtg';
-  $('bForm').hidden = !mtg; $('bList').hidden = !mtg;
-  $('bNote').textContent = mtg ? 'Karten nach Stichworten, Typ, Manawert und Farben suchen und in ein Deck legen. Karten, die du nicht besitzt, werden im Deck als „fehlt“ markiert.' : 'Der Deckbuilder gibt es bisher für Magic. Oben auf „Magic“ umschalten.';
-  if (!mtg) return;
+  for (const [g, id] of [['mtg', 'bForm'], ['pkmn', 'bFormP'], ['op', 'bFormO']]) $(id).hidden = g !== game;
+  $('bShared').hidden = false; $('bList').hidden = false;
+  $('bNote').textContent = BNOTE[game];
   fillBDeck();
-  try { await loadOracle(); runBuild(); } catch { $('bCount').textContent = 'Regeltexte konnten nicht geladen werden (Internet beim ersten Mal nötig).'; }
+  if (bSetsGame !== game) { bSets.clear(); bSetsGame = game; $('bSetQ').value = ''; }
+  try { await loadText(game); if (!$('bSets').dataset.g || $('bSets').dataset.g !== game) fillBSets(); runBuild(); }
+  catch { $('bCount').textContent = 'Kartentexte konnten nicht geladen werden (Internet beim ersten Mal nötig).'; }
 }
 const selC = () => [...document.querySelectorAll('#bColors [aria-pressed=true]')].map(b => b.dataset.c);
 const selM = () => [...document.querySelectorAll('#bCmc [aria-pressed=true]')].map(b => +b.dataset.v);
-for (const b of document.querySelectorAll('#bColors button, #bCmc button')) b.addEventListener('click', () => { b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'); bOpen = 20; runBuild(); });
+const selP = id => [...document.querySelectorAll('#' + id + ' [aria-pressed=true]')].map(b => b.dataset.v);
+for (const b of document.querySelectorAll('#bColors button, #bCmc button, #bpTypes button, #bpFmt button, #boColors button, #boCost button')) b.addEventListener('click', () => { b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'); bOpen = 20; runBuild(); });
 let bt;
-for (const id of ['bName', 'bText', 'bSub']) $(id).addEventListener('input', () => { clearTimeout(bt); bt = setTimeout(() => { bOpen = 20; runBuild(); }, 250); });
-for (const id of ['bType', 'bCMode', 'bSort', 'bOwned', 'bFit']) $(id).addEventListener('change', () => { bOpen = 20; runBuild(); });
+for (const id of ['bName', 'bText', 'bSub', 'bpName', 'bpText', 'boName', 'boText', 'boType']) $(id).addEventListener('input', () => { clearTimeout(bt); bt = setTimeout(() => { bOpen = 20; runBuild(); }, 250); });
+for (const id of ['bType', 'bCMode', 'bSort', 'bOwned', 'bFit', 'bpCat', 'bpTT', 'bpStage', 'bpSort', 'bpOne', 'boCat', 'boCtr', 'boSort', 'boFit', 'boTrig']) $(id).addEventListener('change', () => { bOpen = 20; runBuild(); });
 $('bReset2').addEventListener('click', () => $('bReset').click());
 $('bReset').addEventListener('click', () => {
   $('zoom').hidden = true; document.body.style.overflow = '';
-  $('bName').value = ''; $('bText').value = ''; $('bSub').value = ''; $('bType').value = '';
-  for (const b of document.querySelectorAll('#bFmts button')) b.setAttribute('aria-pressed', 'false'); $('bOwned').checked = false; $('bCMode').value = 'any';
-  for (const b of document.querySelectorAll('#bColors button, #bCmc button')) b.setAttribute('aria-pressed', 'false');
-  bSets.clear(); $('bSetQ').value = ''; if (ORA) fillBSets();
+  for (const id of ['bName', 'bText', 'bSub', 'bpName', 'bpText', 'boName', 'boText', 'boType', 'bSetQ']) $(id).value = '';
+  for (const id of ['bType', 'bpCat', 'bpTT', 'bpStage', 'boCat', 'boCtr']) $(id).value = '';
+  for (const b of document.querySelectorAll('#bFmts button, #bColors button, #bCmc button, #bpTypes button, #bpFmt button, #boColors button, #boCost button')) b.setAttribute('aria-pressed', 'false');
+  $('bOwned').checked = false; $('bCMode').value = 'any'; $('boTrig').checked = false;
+  bSets.clear(); if (textReady()) fillBSets();
   bOpen = 20; runBuild();
 });
-/* Editionen-Filter (mehrere wählbar) */
-const bSets = new Set();
+/* Editionen-Filter (mehrere wählbar) – gilt fürs gerade gewählte Spiel */
+const bSets = new Set(); let bSetsGame = '';
 function fillBSets() {
-  const q = norm($('bSetQ').value || ''), C = Object.values(coll('mtg'));
-  const mineCodes = new Set(C.map(c => c.setcode).filter(Boolean));
-  const all = DB.mtg.sets.filter(st => DB.mtg.bySet.has(st.code));
-  const hit = st => !q || norm(st.de + ' ' + st.en + ' ' + st.code).includes(q);
-  const row = st => `<label><input type="checkbox" data-set="${esc(st.code)}" ${bSets.has(st.code) ? 'checked' : ''}><span>${esc(st.de || st.en)} <span class="muted">(${esc(st.code)})</span></span><span class="yr">${esc((st.date || '').slice(0, 4))}</span></label>`;
-  const mine = all.filter(st => mineCodes.has(st.code) && hit(st)).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  const rest = all.filter(st => !mineCodes.has(st.code) && hit(st)).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  $('bSets').innerHTML = (mine.length ? '<div class="sh">Aus meiner Sammlung</div>' + mine.map(row).join('') : '') + '<div class="sh">Alle Editionen (neueste zuerst)</div>' + (rest.map(row).join('') || '<p class="muted" style="padding:8px 10px">Keine Edition gefunden.</p>');
+  const q = norm($('bSetQ').value || ''), C = Object.values(coll());
+  const all = setsOf().filter(st => game !== 'mtg' || DB.mtg.bySet.has(st.id));
+  const mine = new Set(); for (const c of C) for (const st of all) if ((game !== 'pkmn' && c.setcode && c.setcode === st.code) || (game === 'pkmn' && c.edition === st.label)) mine.add(st.id);
+  const hit = st => !q || norm(st.label + ' ' + (st.alt || '') + ' ' + st.code).includes(q);
+  const row = st => `<label><input type="checkbox" data-set="${esc(st.id)}" ${bSets.has(st.id) ? 'checked' : ''}><span>${esc(st.label)} ${st.code ? `<span class="muted">(${esc(st.code)})</span>` : ''}</span><span class="yr">${esc((st.date || '').slice(0, 4))}</span></label>`;
+  const byDateDesc = (a, b) => (b.date || '').localeCompare(a.date || '') || (game === 'op' ? b.id.localeCompare(a.id) : 0);
+  const m = all.filter(st => mine.has(st.id) && hit(st)).sort(byDateDesc), rest = all.filter(st => !mine.has(st.id) && hit(st)).sort(byDateDesc);
+  $('bSets').innerHTML = (m.length ? '<div class="sh">Aus meiner Sammlung</div>' + m.map(row).join('') : '') + `<div class="sh">Alle Editionen${game === 'op' ? '' : ' (neueste zuerst)'}</div>` + (rest.map(row).join('') || '<p class="muted" style="padding:8px 10px">Keine Edition gefunden.</p>');
+  $('bSets').dataset.g = game;
   fillBSetSel();
 }
 function fillBSetSel() {
-  const byCode = new Map(DB.mtg.sets.map(st => [st.code, st]));
-  $('bSetSel').innerHTML = [...bSets].map(code => `<button data-unset="${esc(code)}" aria-label="Edition ${esc(code)} entfernen">${esc(byCode.get(code)?.de || code)} ✕</button>`).join('') + (bSets.size > 1 ? '<button data-unset="*" style="background:none;color:inherit">alle entfernen</button>' : '');
+  const byId = new Map(setsOf().map(st => [st.id, st]));
+  $('bSetSel').innerHTML = [...bSets].map(id => `<button data-unset="${esc(id)}" aria-label="Edition entfernen">${esc(byId.get(id)?.label || id)} ✕</button>`).join('') + (bSets.size > 1 ? '<button data-unset="*" style="background:none;color:inherit">alle entfernen</button>' : '');
 }
 $('bSets').addEventListener('change', e => {
-  const code = e.target.dataset?.set; if (!code) return;
-  if (e.target.checked) bSets.add(code); else bSets.delete(code);
+  const id = e.target.dataset?.set; if (!id) return;
+  if (e.target.checked) bSets.add(id); else bSets.delete(id);
   fillBSetSel(); bOpen = 20; runBuild();
 });
 $('bSetSel').addEventListener('click', e => {
-  const code = e.target.closest('[data-unset]')?.dataset.unset; if (!code) return;
-  if (code === '*') bSets.clear(); else bSets.delete(code);
+  const id = e.target.closest('[data-unset]')?.dataset.unset; if (!id) return;
+  if (id === '*') bSets.clear(); else bSets.delete(id);
   fillBSets(); bOpen = 20; runBuild();
 });
-let bst; $('bSetQ').addEventListener('input', () => { clearTimeout(bst); bst = setTimeout(() => { if (ORA) fillBSets(); }, 200); });
+let bst; $('bSetQ').addEventListener('input', () => { clearTimeout(bst); bst = setTimeout(() => { if (textReady()) fillBSets(); }, 200); });
+/* Stichworte: ";" trennt mehrere Begriffe (alle müssen vorkommen), "…" = genaue Wortfolge */
+const kwWords = raw => raw.split(';').flatMap(t => {
+  const phr = [...t.matchAll(/["„“”]([^"„“”]+)["„“”]/g)].map(m => m[1].trim().toLowerCase()).filter(Boolean);
+  const rest = t.replace(/["„“”][^"„“”]*["„“”]?/g, ' ').toLowerCase().split(/\s+/).filter(Boolean);
+  return [...phr, ...rest];
+});
+/* Einheitliche Ansicht eines Deckbau-Treffers */
+function bView(x) {
+  if (game === 'mtg') return { key: 'n:' + x.en, nm: x.de || x.en, alt: x.de && x.de !== x.en ? x.en : '', costH: symHTML(x.cost), sub: (x.tDe || x.tEn) + (x.pt ? ' · ' + x.pt : ''), text: x.xDe || x.xEn, img: cardImg(x), own: x.en,
+    entry: { name: x.de || x.en, name_en: x.en, setcode: '', nummer: '', edition: '' } };
+  if (game === 'pkmn') {
+    const o = x.o, de = langPref() === 'Deutsch', nm = (de && x.de) ? x.de : x.en, h = hitFromP(x);
+    const sub = o.cat === 'P' ? ['Pokémon', PSTAGE[o.stage] || o.stage, o.sfx, o.hp ? o.hp + ' KP' : ''].filter(Boolean).join(' · ') : o.cat === 'T' ? 'Trainer · ' + (PTT[o.tt] || o.tt || '') : (o.et === 'Normal' ? 'Basis-Energie' : 'Spezial-Energie');
+    return { key: 'p:' + x.set.id + ':' + x.id, nm, alt: nm !== x.en ? x.en : '', costH: ptypeHTML(o.types), sub: sub + ' · ' + (x.set.de || x.set.en) + ' ' + h.nummer + (o.reg ? ' · ' + o.reg : ''), text: pcostHTML(esc(de && o.xDe ? o.xDe : o.xEn)), textIsHTML: 1, img: pkImg(x, 'low'), imgBig: pkImg(x), own: x.en,
+      entry: { name: nm, name_en: x.en, setcode: x.set.code || '', nummer: h.nummer, edition: x.set.de || x.set.en, uid: x.set.id + ':' + x.id } };
+  }
+  const jp = langPref() === 'Japanisch', nm = (jp && x.jp) ? x.jp : (x.en || x.jp);
+  const sub = [OPCAT[x.cat], x.cost != null ? (x.cat === 'L' ? 'Leben ' : 'Kosten ') + x.cost : '', x.pow != null ? x.pow + ' Power' : '', x.ctr ? 'Konter +' + x.ctr : '', (jp ? x.tyJp : x.tyEn || x.tyJp).replace(/\|/g, ' / ')].filter(Boolean).join(' · ');
+  const fx = (jp && x.fxJp ? x.fxJp : x.fxEn || x.fxJp) + ((jp ? x.trJp : x.trEn) ? '\n[Trigger] ' + (jp ? x.trJp : x.trEn) : '');
+  const pr = DB.op.byBaseP.get(x.id) || [], first = pr.find(p => p.fid === x.id) || pr[0];
+  return { key: 'o:' + x.id, nm, alt: x.id + (nm !== x.en && x.en ? ' · ' + x.en : ''), costH: opcHTML(x.col), sub, text: fx, img: opImg(first?.fid || x.id, jp || (first && !(first.img & 1))), own: x.id,
+    entry: { name: x.en || x.jp, name_en: x.en || x.jp, setcode: x.id.split('-')[0], nummer: x.id, edition: '', uid: x.id } };
+}
 let bRes = [];
 function runBuild() {
-  if (!ORA || game !== 'mtg') return;
-  // Stichworte: ";" trennt mehrere Begriffe (alle müssen vorkommen), "…" = genau diese Wortfolge
-  const words = $('bText').value.split(';').flatMap(t => {
-    const phr = [...t.matchAll(/["„“”]([^"„“”]+)["„“”]/g)].map(m => m[1].trim().toLowerCase()).filter(Boolean);
-    const rest = t.replace(/["„“”][^"„“”]*["„“”]?/g, ' ').toLowerCase().split(/\s+/).filter(Boolean);
-    return [...phr, ...rest];
-  });
-  const nameQ = $('bName').value.trim().split(/\s+/).map(norm).filter(Boolean);
-  const sub = $('bSub').value.trim().toLowerCase(), type = $('bType').value, cols = selC(), mode = $('bCMode').value, cm = selM();
-  const fmtMask = [...document.querySelectorAll('#bFmts [aria-pressed=true]')].reduce((m, b) => m | (1 << +b.dataset.f), 0), owned = $('bOwned').checked;
-  const own = owned ? new Set(Object.values(coll('mtg')).map(c => c.name_en)) : null;
-  const typeParts = type ? type.split(' ') : [];
-  const bd = decks().find(x => x.id === $('bDeck').value), fitId = $('bFit').checked && bd?.format === 'commander' ? deckIdentity(bd) : null;
-  bRes = ORA.list.filter(c => {
-    if (nameQ.length && !nameQ.every(w => c.nameHay.includes(w))) return false;
-    if (words.length && !words.every(w => c.hay.includes(w))) return false;
-    if (typeParts.length && !typeParts.every(t => c.tEn.includes(t))) return false;
-    if (sub && !(c.tEn.toLowerCase().includes(sub) || c.tDe.toLowerCase().includes(sub))) return false;
-    if (cm.length && !cm.some(v => v === 7 ? c.cmc >= 7 : Math.floor(c.cmc) === v)) return false;
-    if (fmtMask && !(c.leg & fmtMask)) return false;
-    if (bSets.size && ![...bSets].some(s => c.sets.has(s))) return false;
-    if (own && !own.has(c.en)) return false;
-    if (fitId && ![...c.id].every(x => fitId.has(x))) return false;
-    if (cols.length) {
-      const want = cols.filter(x => x !== 'C'), colorless = cols.includes('C');
-      const cc = mode === 'id' ? c.id : c.col;
-      if (mode === 'any') { if (!(want.some(x => cc.includes(x)) || (colorless && !cc))) return false; }
-      else if (mode === 'all') { if (!want.every(x => cc.includes(x)) || (colorless && cc)) return false; }
-      else if (mode === 'exact') { if (cc.length !== want.length || !want.every(x => cc.includes(x))) return false; }
-      else if (mode === 'id') { if (![...cc].every(x => want.includes(x))) return false; }
-    }
-    return true;
-  });
-  const base = $('bSort').value === 'name' ? (a, b) => (a.de || a.en).localeCompare(b.de || b.en, 'de') : (a, b) => a.cmc - b.cmc || (a.de || a.en).localeCompare(b.de || b.en, 'de');
-  const q = nameQ.join('');
-  const rank = c => { if (!q) return 0; const de = norm(c.de), en = norm(c.en); return de === q || en === q ? 0 : de.startsWith(q) || en.startsWith(q) ? 1 : 2; };
-  bRes.sort((a, b) => rank(a) - rank(b) || base(a, b));
+  if (!textReady() || curPage !== 'build') return;
+  const C = Object.values(coll()), d = decks().find(x => x.id === $('bDeck').value), owned = $('bOwned').checked;
+  if (game === 'mtg') {
+    const words = kwWords($('bText').value);
+    const nameQ = $('bName').value.trim().split(/\s+/).map(norm).filter(Boolean);
+    const sub = $('bSub').value.trim().toLowerCase(), type = $('bType').value, cols = selC(), mode = $('bCMode').value, cm = selM();
+    const fmtMask = [...document.querySelectorAll('#bFmts [aria-pressed=true]')].reduce((m, b) => m | (1 << +b.dataset.f), 0);
+    const own = owned ? new Set(C.map(c => c.name_en)) : null;
+    const typeParts = type ? type.split(' ') : [];
+    const fitId = $('bFit').checked && d?.format === 'commander' ? deckIdentity(d) : null;
+    bRes = ORA.list.filter(c => {
+      if (nameQ.length && !nameQ.every(w => c.nameHay.includes(w))) return false;
+      if (words.length && !words.every(w => c.hay.includes(w))) return false;
+      if (typeParts.length && !typeParts.every(t => c.tEn.includes(t))) return false;
+      if (sub && !(c.tEn.toLowerCase().includes(sub) || c.tDe.toLowerCase().includes(sub))) return false;
+      if (cm.length && !cm.some(v => v === 7 ? c.cmc >= 7 : Math.floor(c.cmc) === v)) return false;
+      if (fmtMask && !(c.leg & fmtMask)) return false;
+      if (bSets.size && ![...bSets].some(s => c.sets.has(s))) return false;
+      if (own && !own.has(c.en)) return false;
+      if (fitId && ![...c.id].every(x => fitId.has(x))) return false;
+      if (cols.length) {
+        const want = cols.filter(x => x !== 'C'), colorless = cols.includes('C');
+        const cc = mode === 'id' ? c.id : c.col;
+        if (mode === 'any') { if (!(want.some(x => cc.includes(x)) || (colorless && !cc))) return false; }
+        else if (mode === 'all') { if (!want.every(x => cc.includes(x)) || (colorless && cc)) return false; }
+        else if (mode === 'exact') { if (cc.length !== want.length || !want.every(x => cc.includes(x))) return false; }
+        else if (mode === 'id') { if (![...cc].every(x => want.includes(x))) return false; }
+      }
+      return true;
+    });
+    const base = $('bSort').value === 'name' ? (a, b) => (a.de || a.en).localeCompare(b.de || b.en, 'de') : (a, b) => a.cmc - b.cmc || (a.de || a.en).localeCompare(b.de || b.en, 'de');
+    const q = nameQ.join('');
+    const rank = c => { if (!q) return 0; const de = norm(c.de), en = norm(c.en); return de === q || en === q ? 0 : de.startsWith(q) || en.startsWith(q) ? 1 : 2; };
+    bRes.sort((a, b) => rank(a) - rank(b) || base(a, b));
+  } else if (game === 'pkmn') {
+    const words = kwWords($('bpText').value), nameQ = $('bpName').value.trim().split(/\s+/).map(norm).filter(Boolean);
+    const cat = $('bpCat').value, tt = $('bpTT').value, stage = $('bpStage').value, types = selP('bpTypes'), fm = selP('bpFmt').reduce((m, v) => m | +v, 0);
+    const own = owned ? new Set(C.map(c => c.name_en)) : null;
+    let res = DB.pkmn.cards.filter(c => {
+      const o = c.o; if (!o || o.serie === 'tcgp') return false;
+      if (nameQ.length && !nameQ.every(w => c.nameHay.includes(w))) return false;
+      if (words.length && !words.every(w => c.hay.includes(w))) return false;
+      if (cat && o.cat !== cat) return false;
+      if (tt && !(o.cat === 'T' && o.tt === tt)) return false;
+      if (stage && !(stage.startsWith('s:') ? o.sfx === stage.slice(2) : o.stage === stage)) return false;
+      if (types.length && !types.some(t => o.types.includes(t))) return false;
+      if (fm && !(o.leg & fm)) return false;
+      if (bSets.size && !bSets.has(c.set.id)) return false;
+      if (own && !own.has(c.en)) return false;
+      return true;
+    });
+    if ($('bpOne').checked) { const seen = new Map(); for (const c of res) { const k = c.en + '|' + c.o.xEn; const old = seen.get(k); if (!old || (c.set.date || '') > (old.set.date || '')) seen.set(k, c); } res = [...seen.values()]; }
+    const so = $('bpSort').value, de = langPref() === 'Deutsch', nmOf = c => (de && c.de) ? c.de : c.en;
+    const q = nameQ.join(''), rank = c => { if (!q) return 0; const a = norm(c.de || ''), b = norm(c.en); return a === q || b === q ? 0 : a.startsWith(q) || b.startsWith(q) ? 1 : 2; };
+    res.sort((a, b) => rank(a) - rank(b) || (so === 'hp' ? (b.o.hp - a.o.hp) : so === 'new' ? (b.set.date || '').localeCompare(a.set.date || '') : 0) || nmOf(a).localeCompare(nmOf(b), 'de'));
+    bRes = res;
+  } else {
+    const words = kwWords($('boText').value), nameQ = $('boName').value.trim().split(/\s+/).map(norm).filter(Boolean), ty = $('boType').value.trim().toLowerCase();
+    const cat = $('boCat').value, ctr = $('boCtr').value, cols = selP('boColors'), costs = selP('boCost').map(Number);
+    const own = owned ? new Set(C.map(c => opBase(c))) : null, L = $('boFit').checked && d ? opLeader(d) : null;
+    bRes = DB.op.cards.filter(c => {
+      if (nameQ.length && !nameQ.every(w => c.nameHay.includes(w))) return false;
+      if (words.length && !words.every(w => c.hay.includes(w))) return false;
+      if (ty && !(c.tyEn + '|' + c.tyJp).toLowerCase().includes(ty)) return false;
+      if (cat && c.cat !== cat) return false;
+      if (ctr && String(c.ctr || 0) !== ctr) return false;
+      if (cols.length && !cols.some(k => c.col.includes(k))) return false;
+      if (costs.length && !costs.some(v => v === 10 ? (c.cost || 0) >= 10 : (c.cost || 0) === v)) return false;
+      if ($('boTrig').checked && !c.trEn && !c.trJp) return false;
+      if (bSets.size && ![...bSets].some(s => c.sets.has(s))) return false;
+      if (own && !own.has(c.id)) return false;
+      if (L && (c.cat === 'L' || ![...c.col].some(k => L.col.includes(k)))) return false;
+      return true;
+    });
+    const so = $('boSort').value, q = nameQ.join(''), rank = c => { if (!q) return 0; const a = norm(c.en || ''), b = norm(c.jp || ''); return a === q || b === q ? 0 : a.startsWith(q) || b.startsWith(q) ? 1 : 2; };
+    bRes.sort((a, b) => rank(a) - rank(b) || (so === 'name' ? 0 : so === 'power' ? (b.pow || 0) - (a.pow || 0) : so === 'id' ? a.id.localeCompare(b.id) : ((a.cost ?? 99) - (b.cost ?? 99))) || (a.en || a.jp).localeCompare(b.en || b.jp));
+  }
   $('bCount').textContent = bRes.length.toLocaleString('de-DE') + ' Karten gefunden';
   $('bCountTop').textContent = $('bCount').textContent;
-  const C = Object.values(coll('mtg')), d = decks().find(x => x.id === $('bDeck').value);
-  $('bList').innerHTML = bRes.slice(0, bOpen).map((c, i) => {
-    const have = C.filter(x => x.name_en === c.en).reduce((s, x) => s + (+x.anzahl || 0), 0);
-    const inDeck = d?.cards['n:' + c.en]?.anzahl || 0;
-    const nm = c.de || c.en, txt = c.xDe || c.xEn, tl = c.tDe || c.tEn;
-    const im = $('bImg').checked ? cardImg(c) : null;
-    return `<div class="bcard${im && im.src ? ' withimg' : ''}">${im && im.src ? `<img class="cimg" loading="lazy" src="${esc(im.src)}" data-alt="${esc(im.alt)}" alt="${esc(nm)}" data-z="${i}">` : ''}<div class="binfo"><div class="top"><span><span class="nm" data-z="${i}" style="cursor:zoom-in">${esc(nm)}</span>${c.de && c.de !== c.en ? ' <span class="muted">(' + esc(c.en) + ')</span>' : ''}</span><span>${symHTML(c.cost)}</span></div>
-      <div class="tl">${esc(tl)}${c.pt ? ' · ' + esc(c.pt) : ''}</div>
-      ${txt ? `<div class="tx">${esc(txt)}</div>` : ''}
+  const ownCount = new Map(); for (const c of C) { const k = ownKey(c); ownCount.set(k, (ownCount.get(k) || 0) + (+c.anzahl || 0)); }
+  $('bList').innerHTML = bRes.slice(0, bOpen).map((x, i) => {
+    const v = bView(x), have = ownCount.get(v.own) || 0, inDeck = d?.cards[v.key]?.anzahl || 0;
+    const im = $('bImg').checked ? v.img : null;
+    return `<div class="bcard${im && im.src ? ' withimg' : ''}">${im && im.src ? `<img class="cimg" loading="lazy" src="${esc(im.src)}" data-alt="${esc(im.alt)}" alt="${esc(v.nm)}" data-z="${i}">` : ''}<div class="binfo"><div class="top"><span><span class="nm" data-z="${i}" style="cursor:zoom-in">${esc(v.nm)}</span>${v.alt ? ' <span class="muted">(' + esc(v.alt) + ')</span>' : ''}</span><span>${v.costH}</span></div>
+      <div class="tl">${esc(v.sub)}</div>
+      ${v.text ? `<div class="tx">${v.textIsHTML ? v.text : esc(v.text)}</div>` : ''}
       <div class="acts">${have ? `<span class="own2">${have}× in der Sammlung</span>` : '<span class="muted">nicht in der Sammlung</span>'}
         ${d ? `<button class="go" data-b="${i}">+ ins Deck${inDeck ? ' (' + inDeck + ')' : ''}</button>` : ''}</div></div></div>`;
   }).join('') + (bRes.length > bOpen ? `<button id="bMore">Weitere ${Math.min(40, bRes.length - bOpen)} zeigen</button>` : '');
 }
-/* Bild fehlt auf Deutsch -> englisches nehmen */
+/* Bild fehlt in der gewählten Sprache -> andere nehmen */
 $('bList').addEventListener('error', e => { const im = e.target; if (im.tagName === 'IMG' && im.dataset.alt && im.src !== im.dataset.alt) im.src = im.dataset.alt; else if (im.tagName === 'IMG') im.remove(); }, true);
 $('bImg').addEventListener('change', () => { try { localStorage.setItem('kb_bimg', $('bImg').checked ? '1' : '0'); } catch {} runBuild(); });
 try { if (localStorage.getItem('kb_bimg') === '0') $('bImg').checked = false; } catch {}
-/* große Ansicht: wischen zwischen den Treffern, direkt ins Deck legen */
-let zList = [];
-function zSlide(c, i) {
-  const im = cardImg(c), nm = c.de || c.en, d = decks().find(x => x.id === $('bDeck').value);
-  return `<div class="zs" data-i="${i}">${im.src ? `<img loading="lazy" src="${esc(im.src)}" data-alt="${esc(im.alt)}" alt="${esc(nm)}">` : ''}
-    <div class="zinfo"><div><b>${esc(nm)}</b> ${symHTML(c.cost)}</div><div class="tl">${esc(c.tDe || c.tEn)}${c.pt ? ' · ' + esc(c.pt) : ''}</div>
-      <div class="zown" data-own="${i}">${zOwn(c, d)}</div>
-      ${d ? `<div class="row"><button class="zminus" data-zm="${i}" aria-label="eine aus dem Deck nehmen">−</button><button class="go zplus" data-zb="${i}">${zBtn(c, d)}</button></div>` : '<div class="muted">Zum Hinzufügen erst im Reiter Decks ein Deck anlegen.</div>'}</div></div>`;
+/* große Ansicht: wischen, direkt ins Deck legen – für Deckbau-Treffer und für Karten eines Decks */
+let zList = [], zMode = 'build', zDeckId = '';
+function zDeck() { return zMode === 'deck' ? decks().find(x => x.id === zDeckId) : decks().find(x => x.id === $('bDeck').value); }
+function zItem(i) {
+  if (zMode === 'build') return bView(zList[i]);
+  const it = zList[i]; return { key: it.k, nm: it.c.name, sub: it.side ? 'Sideboard' : '', img: imgFor(it.c), side: it.side, c: it.c };
 }
-function zOwn(c, d) {
-  const have = Object.values(coll('mtg')).filter(x => x.name_en === c.en).reduce((s, x) => s + (+x.anzahl || 0), 0);
-  const inDeck = d?.cards['n:' + c.en]?.anzahl || 0;
-  return (have ? `<span class="own2">${have}× in der Sammlung</span>` : '<span class="muted">nicht in der Sammlung</span>') + (inDeck ? ` · <span class="own2">${inDeck}× im Deck</span>` : '');
+function zSlide(_, i) {
+  const v = zItem(i), d = zDeck(), im = v.imgBig || v.img;
+  return `<div class="zs" data-i="${i}">${im.src ? `<img loading="lazy" src="${esc(im.src)}" data-alt="${esc(im.alt)}" alt="${esc(v.nm)}">` : '<div class="noimg">kein Bild</div>'}
+    <div class="zinfo"><div><b>${esc(v.nm)}</b> ${v.costH || ''}</div>${v.sub ? `<div class="tl">${esc(v.sub)}</div>` : ''}
+      <div class="zown" data-own="${i}">${zOwn(v, d)}</div>
+      ${d ? `<div class="row"><button class="zminus" data-zm="${i}" aria-label="eine aus dem Deck nehmen">−</button><button class="go zplus" data-zb="${i}">${zBtn(v, d)}</button></div>` : '<div class="muted">Zum Hinzufügen erst im Reiter Decks ein Deck anlegen.</div>'}</div></div>`;
 }
-const zBtn = (c, d) => '+ ins Deck „' + esc(d.name) + '“';
+function zOwn(v, d) {
+  const C = coll(), c = zMode === 'deck' ? v.c : v.entry;
+  const have = zMode === 'deck' ? ownedFor(v.key, c) : Object.values(C).filter(x => ownKey(x) === v.own).reduce((s, x) => s + (+x.anzahl || 0), 0);
+  const box = v.side ? (d?.side || {}) : (d?.cards || {}), inDeck = box[v.key]?.anzahl || 0;
+  return (have ? `<span class="own2">${have}× in der Sammlung</span>` : '<span class="muted">nicht in der Sammlung</span>') + (inDeck ? ` · <span class="own2">${inDeck}× ${v.side ? 'im Sideboard' : 'im Deck'}</span>` : '');
+}
+const zBtn = (v, d) => zMode === 'deck' ? '+ eine mehr' : '+ ins Deck „' + esc(d.name) + '“';
 function openZoom(i) {
   if ($('zoom').hidden) try { history.pushState({ pg: curPage, zoom: 1 }, ''); } catch {}
+  zMode = 'build';
   zList = bRes.slice(0, Math.max(bOpen, i + 1));
   $('zRail').innerHTML = zList.map(zSlide).join('') + (bRes.length > zList.length ? '<div class="zs"><button class="go" id="zMore">Weitere Karten laden</button></div>' : '');
-  $('zoom').hidden = false; document.body.style.overflow = 'hidden';
-  requestAnimationFrame(() => { $('zRail').scrollLeft = i * $('zRail').clientWidth; zPos(); });
+  showZoom(i);
 }
-function closeZoom(fromHistory) { if (!fromHistory && history.state?.zoom) { history.back(); return; } $('zoom').hidden = true; document.body.style.overflow = ''; runBuild(); }
+function openZoomDeck(d, i) {
+  if ($('zoom').hidden) try { history.pushState({ pg: curPage, zoom: 1 }, ''); } catch {}
+  zMode = 'deck'; zDeckId = d.id; zList = deckOrder(d).flat;
+  $('zRail').innerHTML = zList.map(zSlide).join('');
+  showZoom(i);
+}
+function showZoom(i) { $('zoom').hidden = false; document.body.style.overflow = 'hidden'; requestAnimationFrame(() => { $('zRail').scrollLeft = i * $('zRail').clientWidth; zPos(); }); }
+function closeZoom(fromHistory) { if (!fromHistory && history.state?.zoom) { history.back(); return; } $('zoom').hidden = true; document.body.style.overflow = ''; if (zMode === 'deck') renderDecks(); else runBuild(); }
 const zIdx = () => Math.round($('zRail').scrollLeft / Math.max(1, $('zRail').clientWidth));
-function zPos() { $('zPos').textContent = Math.min(zIdx() + 1, zList.length) + ' / ' + bRes.length; }
+function zPos() { $('zPos').textContent = Math.min(zIdx() + 1, zList.length) + ' / ' + (zMode === 'deck' ? zList.length : bRes.length); }
 function zGo(dir) { const r = $('zRail'); r.scrollTo({ left: (zIdx() + dir) * r.clientWidth, behavior: 'smooth' }); }
 let zt; $('zRail').addEventListener('scroll', () => { clearTimeout(zt); zt = setTimeout(zPos, 80); });
-$('zClose').addEventListener('click', closeZoom);
+$('zClose').addEventListener('click', () => closeZoom());
 $('zPrev').addEventListener('click', () => zGo(-1));
 $('zNext').addEventListener('click', () => zGo(1));
 document.addEventListener('keydown', e => {
@@ -825,30 +1251,37 @@ $('zRail').addEventListener('error', e => { const im = e.target; if (im.tagName 
 $('zRail').addEventListener('click', e => {
   if (e.target.id === 'zMore') { const i = zList.length; bOpen += 40; openZoom(i); return; }
   const b = e.target.closest('[data-zb],[data-zm]'); if (!b) return;
-  const i = +(b.dataset.zb ?? b.dataset.zm), c = zList[i], d = decks().find(x => x.id === $('bDeck').value); if (!c || !d) return;
-  const k = 'n:' + c.en;
-  if (b.dataset.zb != null) { const why = ruleBlock(d, { name: c.de || c.en, name_en: c.en }); if (why) { b.textContent = why; setTimeout(() => { b.innerHTML = zBtn(c, d); }, 2200); return; } deckAdd(d, k, { name: c.de || c.en, name_en: c.en, setcode: '', nummer: '', edition: '' }); }
-  else if (d.cards[k] && --d.cards[k].anzahl < 1) delete d.cards[k];
-  persistDecks(); renderDecks(); fillDeckPick();
-  const o = $('zRail').querySelector(`[data-own="${i}"]`); if (o) o.innerHTML = zOwn(c, d);
-  if (b.dataset.zb != null) { b.textContent = '✓ hinzugefügt'; setTimeout(() => { b.innerHTML = zBtn(c, d); }, 700); if ($('optSound').checked) try { navigator.vibrate?.(30); } catch {} }
+  const i = +(b.dataset.zb ?? b.dataset.zm), v = zItem(i), d = zDeck(); if (!v || !d) return;
+  const plus = b.dataset.zb != null;
+  if (zMode === 'deck') {
+    const box = v.side ? (d.side = d.side || {}) : d.cards, c = box[v.key];
+    if (plus) { const why = v.side ? '' : ruleBlock(d, v.c); if (why) { b.textContent = why; setTimeout(() => { b.innerHTML = zBtn(v, d); }, 2200); return; } if (c) c.anzahl++; else box[v.key] = { ...v.c, anzahl: 1 }; }
+    else if (c && --c.anzahl < 1) delete box[v.key];
+  } else {
+    if (plus) { const why = ruleBlock(d, v.entry); if (why) { b.textContent = why; setTimeout(() => { b.innerHTML = zBtn(v, d); }, 2200); return; } deckAdd(d, v.key, v.entry); }
+    else if (d.cards[v.key] && --d.cards[v.key].anzahl < 1) delete d.cards[v.key];
+  }
+  persistDecks(); fillDeckPick();
+  const o = $('zRail').querySelector(`[data-own="${i}"]`); if (o) o.innerHTML = zOwn(v, d);
+  if (plus) { b.textContent = '✓'; setTimeout(() => { b.innerHTML = zBtn(v, d); }, 600); if ($('optSound').checked) try { navigator.vibrate?.(30); } catch {} }
 });
 $('bList').addEventListener('click', e => {
   if (e.target.id === 'bMore') { bOpen += 40; runBuild(); return; }
   if (e.target.dataset.z != null) { openZoom(+e.target.dataset.z); return; }
   const t = e.target.closest('.tx'); if (t) { t.classList.toggle('open'); return; }
   const b = e.target.closest('[data-b]'); if (!b) return;
-  const c = bRes[+b.dataset.b], d = decks().find(x => x.id === $('bDeck').value); if (!c || !d) return;
-  const why = ruleBlock(d, { name: c.de || c.en, name_en: c.en }); if (why) { b.textContent = '✕ nicht erlaubt'; $('bCount').textContent = why; setTimeout(() => runBuild(), 2200); return; }
-  deckAdd(d, 'n:' + c.en, { name: c.de || c.en, name_en: c.en, setcode: '', nummer: '', edition: '' });
+  const x = bRes[+b.dataset.b], d = decks().find(y => y.id === $('bDeck').value); if (!x || !d) return;
+  const v = bView(x), why = ruleBlock(d, v.entry);
+  if (why) { b.textContent = '✕ nicht erlaubt'; $('bCount').textContent = why; setTimeout(() => runBuild(), 2200); return; }
+  deckAdd(d, v.key, v.entry);
   persistDecks(); renderDecks(); fillDeckPick();
-  const n = d.cards['n:' + c.en].anzahl; b.textContent = '+ ins Deck (' + n + ')';
+  b.textContent = '+ ins Deck (' + d.cards[v.key].anzahl + ')';
 });
 $('bDeck').addEventListener('change', runBuild);
 
 /* Sichern / Laden / Tabelle */
 $('btnExport').addEventListener('click', () => {
-  const data = { app: 'kartenscanner', version: 2, datum: new Date().toISOString(), pkmn: coll('pkmn'), mtg: coll('mtg'), decks: { pkmn: decks('pkmn'), mtg: decks('mtg') } };
+  const data = { app: 'kartenscanner', version: 2, datum: new Date().toISOString(), pkmn: coll('pkmn'), mtg: coll('mtg'), op: coll('op'), decks: { pkmn: decks('pkmn'), mtg: decks('mtg'), op: decks('op') } };
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
   a.download = 'kartensammlung-' + new Date().toLocaleDateString('sv') + '.json';
@@ -859,8 +1292,8 @@ $('fileImport').addEventListener('change', async e => {
   const f = e.target.files[0]; if (!f) return;
   try {
     const d = JSON.parse(await f.text()); let n = 0;
-    for (const g of ['pkmn', 'mtg']) for (const [k, c] of Object.entries(d[g] || {})) { const C = coll(g); if (!C[k] || (C[k].anzahl || 0) < (c.anzahl || 0)) { C[k] = c; n++; } persist(g); }
-    for (const g of ['pkmn', 'mtg']) for (const dk of d.decks?.[g] || []) { if (!decks(g).some(x => x.id === dk.id)) { decks(g).push(dk); n++; } persistDecks(g); }
+    for (const g of ['pkmn', 'mtg', 'op']) for (const [k, c] of Object.entries(d[g] || {})) { const C = coll(g); if (!C[k] || (C[k].anzahl || 0) < (c.anzahl || 0)) { C[k] = c; n++; } persist(g); }
+    for (const g of ['pkmn', 'mtg', 'op']) for (const dk of d.decks?.[g] || []) { if (!decks(g).some(x => x.id === dk.id)) { decks(g).push(dk); n++; } persistDecks(g); }
     $('ioMsg').textContent = n + ' Einträge übernommen.'; fillDeckPick(); renderDecks(); renderColl();
   } catch { $('ioMsg').textContent = 'Die Datei konnte nicht gelesen werden.'; }
   e.target.value = '';
@@ -1035,7 +1468,7 @@ const fastOn = () => game === 'mtg' && $('optFast').checked;
 const activeZones = (g = game) => (g === 'mtg' && $('optFast').checked) ? GAMES.mtg.fastZones : GAMES[g].zones;
 function drawZones() {
   if (lock) { const z = LOCKZONE; $('zones').innerHTML = `<div class="zone big" style="left:${z[0] * 100}%;top:${z[1] * 100}%;width:${z[2] * 100}%;height:${z[3] * 100}%"><span>Schritt 2: Set-Kürzel + Nummer hier hinein</span></div>`; return; }
-  $('zones').innerHTML = activeZones().map((z, i) => `<div class="zone" id="z${i}" style="left:${z[0] * 100}%;top:${z[1] * 100}%;width:${z[2] * 100}%;height:${z[3] * 100}%"><span>${game === 'mtg' ? (z[4] === 'title' ? 'Name' : 'Set-Kürzel + Nummer') : ZLABEL[z[4]]}</span></div>`).join('');
+  $('zones').innerHTML = activeZones().map((z, i) => `<div class="zone" id="z${i}" style="left:${z[0] * 100}%;top:${z[1] * 100}%;width:${z[2] * 100}%;height:${z[3] * 100}%"><span>${game === 'mtg' ? (z[4] === 'title' ? 'Name' : 'Set-Kürzel + Nummer') : game === 'op' ? 'Kartennummer' : ZLABEL[z[4]]}</span></div>`).join('');
 }
 async function recognizeFrame() {
   const g = game, t0 = performance.now(), texts = { title: '', code: '' }, shots = [];
@@ -1043,7 +1476,7 @@ async function recognizeFrame() {
   for (const z of zones) {
     const w = await getOCR(z[4] === 'code' ? 'code' : g);
     await w.setParameters(z[4] === 'code'
-      ? { tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/•· ', tessedit_pageseg_mode: cycle % 2 ? '6' : '11', user_defined_dpi: '300' }
+      ? { tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/•·- ', tessedit_pageseg_mode: cycle % 2 ? '6' : '11', user_defined_dpi: '300' }
       : { tessedit_char_whitelist: TEXT_CHARS, tessedit_pageseg_mode: z[3] > .15 ? '6' : '7', user_defined_dpi: '300' });
     const cv = await grab(z);
     const { data } = await w.recognize(cv);
@@ -1051,7 +1484,7 @@ async function recognizeFrame() {
     shots.push({ cv, label: ZLABEL[z[4]] + (cycle % 2 ? ' (Schwellwert)' : ''), text: data.text.trim(), conf: Math.round(data.confidence || 0) });
   }
   if (g !== game) return null;
-  const r = g === 'pkmn' ? pParse(texts.code) : mParse(texts.title, texts.code);
+  const r = g === 'pkmn' ? pParse(texts.code) : g === 'op' ? oParse(texts.code) : mParse(texts.title, texts.code);
   if (g === 'pkmn' && !r.lang && r.sure) r.lang = langFromTitle(texts.title, r.sure);
   r.shots = shots;
   r.dark = Math.min(...shots.map(x => x.cv.mean)) < 60;
@@ -1157,7 +1590,7 @@ function act(r, photo) {
     if ($('optSound').checked) try { navigator.vibrate?.(40); } catch {}
   } else {
     choosing = true;
-    showHits(r.list, game === 'mtg' ? 'Welche Edition? Das Set-Symbol steht rechts in der Kartenmitte.' : 'Mehrere Editionen haben diese Nummer – welche ist es?');
+    showHits(r.list, game === 'mtg' ? 'Welche Edition? Das Set-Symbol steht rechts in der Kartenmitte.' : game === 'op' ? 'Diese Nummer gibt es normal und als Parallel-Karte (andere Grafik) – welche ist es?' : 'Mehrere Editionen haben diese Nummer – welche ist es?');
     status('Bitte unten auswählen.');
     $('hits').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -1238,7 +1671,7 @@ for (const b of document.querySelectorAll('nav.bottom button')) b.addEventListen
 
 /* ================= Spiel wechseln ================= */
 function fillOpts() {
-  $('optLang').innerHTML = '<option value="auto">Automatisch (Deutsch/Englisch)</option>' + G().langs.map(l => `<option>${esc(l)}</option>`).join('');
+  $('optLang').innerHTML = (game === 'op' ? '' : '<option value="auto">Automatisch (Deutsch/Englisch)</option>') + G().langs.map(l => `<option>${esc(l)}</option>`).join('');
   $('optVar').innerHTML = G().vars.map(l => `<option>${esc(l)}</option>`).join('');
 }
 async function setGame(g) {
@@ -1252,7 +1685,7 @@ async function setGame(g) {
   try {
     const D = await loadDB(g); if (g !== game) return;
     $('find').disabled = false;
-    $('dbInfo').textContent = 'Datenbank: ' + D.count.toLocaleString('de-DE') + (g === 'mtg' ? ' Drucke' : ' Karten') + ' aus ' + D.sets.length + ' Editionen.';
+    $('dbInfo').textContent = 'Datenbank: ' + D.count.toLocaleString('de-DE') + (g !== 'pkmn' ? ' Drucke' : ' Karten') + ' aus ' + D.sets.length + ' Editionen.';
     if (!$('viewSet').hidden) { fillSetPick(); renderSetView(); }
     if (curPage === 'build') openBuilder();
     if (scanning) { status('Texterkennung wird geladen …'); await getOCR(g); }
@@ -1262,7 +1695,7 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '21 (15.12.2026)';
+const VERSION = '22 (19.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 /* Zurück-Wischen: erst Großansicht schließen, dann Reiter zurück, App erst beim zweiten Mal auf der Startseite verlassen */
 let backAt = 0;
