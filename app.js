@@ -551,6 +551,8 @@ function pkCardOf(c) {
 }
 /* Serie je Pokémon-Set (für Bild-Adressen, auch ohne geladene Kartentexte) */
 const PKSERIE = {"base4":"base","base1":"base","base3":"base","base2":"base","base5":"base","wp":"base","basep":"base","bwp":"bw","bw1":"bw","bw7":"bw","bw5":"bw","dv1":"bw","bw6":"bw","bw2":"bw","bw11":"bw","bw4":"bw","bw3":"bw","bw10":"bw","bw9":"bw","bw8":"bw","rc":"bw","col1":"col","dpp":"dp","dp1":"dp","dp4":"dp","dp6":"dp","dp5":"dp","dp2":"dp","dp3":"dp","dp7":"dp","ecard2":"ecard","bog":"ecard","ecard1":"ecard","sp":"ecard","ecard3":"ecard","ex14":"ex","ex11":"ex","ex8":"ex","ex15":"ex","ex3":"ex","ex9":"ex","ex6":"ex","ex5":"ex","ex13":"ex","ex12":"ex","ex5.5":"ex","ex16":"ex","ex1":"ex","ex2":"ex","ex4":"ex","ex7":"ex","exu":"ex","ex10":"ex","gym2":"gym","gym1":"gym","hgssp":"hgss","hgss1":"hgss","hgss4":"hgss","hgss3":"hgss","hgss2":"hgss","lc":"lc","2013bw":"mc","2018sm-fr":"mc","2019sm-fr":"mc","2011bw":"mc","2012bw":"mc","2014xy":"mc","2015xy":"mc","2016xy":"mc","2017sm":"mc","2018sm":"mc","2019sm":"","2021swsh":"mc","2022swsh":"mc","2023sv":"mc","2024sv":"mc","30th":"me","30th-c":"me","me02.5":"me","me04":"me","me06":"me","mep":"me","mee":"me","me01":"me","me03":"me","me02":"me","me05":"me","jumbo":"misc","miscp":"misc","neo4":"neo","neo2":"neo","neo1":"neo","neo3":"neo","si1":"neo","np":"pop","pop1":"pop","pop2":"pop","pop3":"pop","pop4":"pop","pop5":"pop","pop6":"pop","pop7":"pop","pop8":"pop","pop9":"pop","pl4":"pl","pl1":"pl","ru1":"pl","pl2":"pl","pl3":"pl","A3":"tcgp","B1a":"tcgp","A3b":"tcgp","A3a":"tcgp","B2":"tcgp","A1":"tcgp","B1":"tcgp","A1a":"tcgp","B2a":"tcgp","P-A":"tcgp","A4a":"tcgp","A2b":"tcgp","A2":"tcgp","A2a":"tcgp","A4":"tcgp","sv03.5":"sv","sv10.5b":"sv","sv10":"sv","sv09":"sv","mfb":"sv","sv03":"sv","sv02":"sv","sv04.5":"sv","sv04":"sv","sv08.5":"sv","svp":"sv","sve":"sv","sv01":"sv","sv06.5":"sv","sv07":"sv","sv08":"sv","sv05":"sv","sv06":"sv","sv10.5w":"sv","sm3":"sm","sm7":"sm","sm12":"sm","sm4":"sm","det1":"sm","sm7.5":"sm","sm6":"sm","sm2":"sm","sma":"sm","sm115":"sm","sm8":"sm","smp":"sm","sm3.5":"sm","sm1":"sm","sm9":"sm","sm5":"sm","sm10":"sm","sm11":"sm","swsh10tg":"swsh","swsh10":"swsh","swsh5":"swsh","swsh9tg":"swsh","swsh9":"swsh","cel25cc":"swsh","cel25":"swsh","swsh3.5":"swsh","swsh6":"swsh","swsh12.5gg":"swsh","swsh12.5":"swsh","swsh3":"swsh","swsh7":"swsh","swsh8":"swsh","swsh11tg":"swsh","swsh11":"swsh","fut2020":"swsh","swsh10.5":"swsh","swsh2":"swsh","swshp":"swsh","swsh4.5sv":"swsh","swsh4.5":"swsh","swsh12tg":"swsh","swsh12":"swsh","swsh1":"swsh","swsh4":"swsh","tk-bw-e":"tk","tk-bw-z":"tk","tk-dp-l":"tk","tk-dp-m":"tk","tk-ex-latia":"tk","tk-ex-latio":"tk","tk-ex-m":"tk","tk-ex-p":"tk","tk-hs-g":"tk","tk-hs-r":"tk","tk-sm-r":"tk","tk-sm-l":"tk","tk-xy-b":"tk","tk-xy-latia":"tk","tk-xy-latio":"tk","tk-xy-n":"tk","tk-xy-p":"tk","tk-xy-su":"tk","tk-xy-sy":"tk","tk-xy-w":"tk","xy7":"xy","xy9":"xy","xy8":"xy","dc1":"xy","xy12":"xy","xy10":"xy","xy2":"xy","xy3":"xy","g1":"xy","xy0":"xy","xy4":"xy","xy5":"xy","xy6":"xy","xy11":"xy","xyp":"xy","xy1":"xy","xya":"xy"};
+/* Kartenrücken-Platzhalter von pokemontcg.io erkennen */
+const isBackImg = im => im.currentSrc.includes('images.pokemontcg.io') && im.naturalWidth === 640 && im.naturalHeight === 892;
 /* nächste Ersatzquelle eines Bildes laden; false = keine mehr */
 function nextImg(im) {
   const alts = (im.dataset.alt || '').split(' ').filter(Boolean), i = +(im.dataset.ai || 0);
@@ -564,8 +566,8 @@ const pkImg = (x, size = 'high') => {
   if (!x) return { src: '', alt: '' };
   const se = x.o?.serie || PKSERIE[x.set.id] || '', base = l => `https://assets.tcgdex.net/${l}/${se}/${x.set.id}/${x.id}/${size}.webp`;
   const nr = String(x.id).replace(/^0+(?=\d)/, ''), pt = `https://images.pokemontcg.io/${ptcgSet(x.set.id)}/${encodeURIComponent(nr)}${size === 'high' ? '_hires' : ''}.png`;
-  // pokemontcg.io zuerst: meldet fehlende Bilder als Fehler. TCGdex liefert bei fehlenden Bildern (oft bei Deutsch) einen Kartenrücken.
-  const list = se ? [pt, base('en')] : [pt];
+  // TCGdex zuerst (meldet fehlende Bilder als Fehler). pokemontcg.io nur als Notlösung: liefert für unbekannte Karten einen Kartenrücken (640×892, Status 404) – wird in isBackImg erkannt.
+  const list = [...new Set(se ? [langPref() === 'Deutsch' ? base('de') : base('en'), base('en'), pt] : [pt])];
   return { src: list[0] || '', alt: list.slice(1).join(' ') };
 };
 const opBase = c => String(c.nummer || c.uid || '').replace(/_.*$/, '');
@@ -1216,7 +1218,9 @@ function runBuild() {
   }).join('') + (bRes.length > bOpen ? `<button id="bMore">Weitere ${Math.min(40, bRes.length - bOpen)} zeigen</button>` : '');
 }
 /* Bild fehlt in der gewählten Sprache -> andere nehmen */
-$('bList').addEventListener('error', e => { const im = e.target; if (im.tagName === 'IMG' && !nextImg(im)) { im.closest('.bcard')?.classList.remove('withimg'); im.remove(); } }, true);
+const bFail = im => { if (!nextImg(im)) { im.closest('.bcard')?.classList.remove('withimg'); im.remove(); } };
+$('bList').addEventListener('error', e => { if (e.target.tagName === 'IMG') bFail(e.target); }, true);
+$('bList').addEventListener('load', e => { if (e.target.tagName === 'IMG' && isBackImg(e.target)) bFail(e.target); }, true);
 $('bImg').addEventListener('change', () => { try { localStorage.setItem('kb_bimg', $('bImg').checked ? '1' : '0'); } catch {} runBuild(); });
 try { if (localStorage.getItem('kb_bimg') === '0') $('bImg').checked = false; } catch {}
 /* große Ansicht: wischen, direkt ins Deck legen – für Deckbau-Treffer und für Karten eines Decks */
@@ -1266,7 +1270,9 @@ document.addEventListener('keydown', e => {
   if ($('zoom').hidden) return;
   if (e.key === 'Escape') closeZoom(); else if (e.key === 'ArrowRight') zGo(1); else if (e.key === 'ArrowLeft') zGo(-1);
 });
-$('zRail').addEventListener('error', e => { const im = e.target; if (im.tagName === 'IMG' && !nextImg(im)) { const first = im.dataset.first || im.src, d = document.createElement('div'); d.className = 'noimg'; d.innerHTML = 'Bild nicht geladen<br><a href="' + esc(first) + '" target="_blank" rel="noopener noreferrer">Bild direkt öffnen ↗</a>'; im.replaceWith(d); } }, true);
+const zFail = im => { if (!nextImg(im)) { const first = im.dataset.first || im.src, d = document.createElement('div'); d.className = 'noimg'; d.innerHTML = 'Bild nicht geladen<br><a href="' + esc(first) + '" target="_blank" rel="noopener noreferrer">Bild direkt öffnen ↗</a>'; im.replaceWith(d); } };
+$('zRail').addEventListener('error', e => { if (e.target.tagName === 'IMG') zFail(e.target); }, true);
+$('zRail').addEventListener('load', e => { if (e.target.tagName === 'IMG' && isBackImg(e.target)) zFail(e.target); }, true);
 $('zRail').addEventListener('click', e => {
   if (e.target.id === 'zMore') { const i = zList.length; bOpen += 40; openZoom(i); return; }
   const b = e.target.closest('[data-zb],[data-zm]'); if (!b) return;
@@ -1714,7 +1720,7 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '24 (19.12.2026)';
+const VERSION = '25 (21.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 /* Zurück-Wischen: erst Großansicht schließen, dann Reiter zurück, App erst beim zweiten Mal auf der Startseite verlassen */
 let backAt = 0;
