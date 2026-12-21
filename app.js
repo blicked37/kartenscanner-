@@ -572,10 +572,11 @@ const pkImg = (x, size = 'high') => {
 };
 const opBase = c => String(c.nummer || c.uid || '').replace(/_.*$/, '');
 const opCardOf = c => DB.op?.byBase.get(opBase(c)) || null;
+// Bandai sperrt das Einbinden seiner Bilder (Cross-Origin-Resource-Policy: same-site) → Limitless-CDN, Ordner = Kürzel vor dem Bindestrich
 const opImg = (fid, jp) => {
   if (!fid) return { src: '', alt: '' };
-  const u = h => `https://${h}.onepiece-cardgame.com/images/cardlist/card/${fid}.png`;
-  const list = jp ? [u('www'), u('en'), u('asia-en')] : [u('en'), u('asia-en'), u('www')];
+  const L = l => `https://limitlesstcg.nyc3.cdn.digitaloceanspaces.com/one-piece/${fid.split('-')[0]}/${fid}_${l}.webp`;
+  const list = [jp ? L('JP') : L('EN'), jp ? L('EN') : L('JP'), `https://optcgapi.com/media/static/Card_Images/${fid.replace(/_p\d+$/, '')}.jpg`];
   return { src: list[0], alt: list.slice(1).join(' ') };
 };
 function opImgFor(c) {
@@ -1720,7 +1721,7 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '25 (21.12.2026)';
+const VERSION = '26 (21.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 /* Zurück-Wischen: erst Großansicht schließen, dann Reiter zurück, App erst beim zweiten Mal auf der Startseite verlassen */
 let backAt = 0;
