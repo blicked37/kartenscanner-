@@ -40,6 +40,7 @@ const GAMES = {
     ocrLangs: 'eng',
     store: 'kb_ygo',
     zones: [[.33, .69, .67, .1, 'code', 'Set-Nummer (z. B. LOB-DE005)'], [.18, .665, .82, .145, 'code', ''], [.0, .9, .58, .1, 'code', 'Passcode']],
+    fastZones: [[.25, .675, .75, .13, 'code', 'Set-Nummer (z. B. LOB-DE005)']],
     hint: 'Set-Nummer rechts unter dem Bild (z. B. LOB-DE005) muss im Rahmen gut lesbar sein.'
   }
 };
@@ -1715,7 +1716,9 @@ const TEXT_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzÄÖÜä
 const ZLABEL = { title: 'Name', code: 'Nummer / Set' };
 const hint = () => fastOn() ? 'Set-Kürzel und Nummer unten links müssen im Rahmen gut lesbar sein.' : G().hint;
 const fastOn = () => game === 'mtg' && $('optFast').checked;
-const activeZones = (g = game) => (g === 'mtg' && $('optFast').checked) ? GAMES.mtg.fastZones : GAMES[g].zones;
+/* Schnellmodus gibt es für Magic und Yu-Gi-Oh! – je Spiel gemerkt */
+const activeZones = (g = game) => (GAMES[g].fastZones && $('optFast').checked) ? GAMES[g].fastZones : GAMES[g].zones;
+const FAST_TXT = { mtg: 'Schnellmodus Magic: nur Set-Kürzel + Nummer lesen <span class="muted">(für Karten ab 2014, etwa doppelt so schnell)</span>', ygo: 'Schnellmodus Yu-Gi-Oh!: nur die Set-Nummer lesen <span class="muted">(ohne Passcode-Kontrolle, etwa doppelt bis dreimal so schnell)</span>' };
 function drawZones() {
   if (lock) { const z = LOCKZONE; $('zones').innerHTML = `<div class="zone big" style="left:${z[0] * 100}%;top:${z[1] * 100}%;width:${z[2] * 100}%;height:${z[3] * 100}%"><span>Schritt 2: Set-Kürzel + Nummer hier hinein</span></div>`; return; }
   $('zones').innerHTML = activeZones().map((z, i) => `<div class="zone" id="z${i}" style="left:${z[0] * 100}%;top:${z[1] * 100}%;width:${z[2] * 100}%;height:${z[3] * 100}%"><span${z[5] === '' ? ' hidden' : ''}>${z[5] || (game === 'mtg' ? (z[4] === 'title' ? 'Name' : 'Set-Kürzel + Nummer') : game === 'op' ? 'Kartennummer' : ZLABEL[z[4]])}</span></div>`).join('');
@@ -1792,14 +1795,14 @@ $('btnStop').addEventListener('click', stopCam);
 $('btnPause').addEventListener('click', () => { paused = !paused; $('btnPause').textContent = paused ? 'Weiter' : 'Pause'; status(paused ? 'Pausiert' : ''); });
 async function setTorch(on) { torch = on; $('btnTorch').textContent = on ? 'Licht aus' : 'Licht'; $('btnTorch').classList.remove('warn'); try { await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: on }] }); } catch {} }
 $('btnTorch').addEventListener('click', () => setTorch(!torch));
-try { $('optFast').checked = localStorage.getItem('kb_fast') === '1'; } catch {}
+const fastKey = () => game === 'mtg' ? 'kb_fast' : 'kb_fast_' + game;
 try { const v = localStorage.getItem('kb_speed'); if (v) $('optSpeed').value = v; } catch {}
 $('optSpeed').addEventListener('change', () => { sparAuto = false; avgMs = 0; try { localStorage.setItem('kb_speed', $('optSpeed').value); } catch {} });
 for (const [id, key] of [['optAutoLight', 'kb_autolight'], ['optPrice', 'kb_price']]) {
   try { const v = localStorage.getItem(key); if (v != null) $(id).checked = v === '1'; } catch {}
   $(id).addEventListener('change', () => { try { localStorage.setItem(key, $(id).checked ? '1' : '0'); } catch {} });
 }
-$('optFast').addEventListener('change', () => { drawZones(); prevKey = ''; same = 0; try { localStorage.setItem('kb_fast', $('optFast').checked ? '1' : '0'); } catch {} });
+$('optFast').addEventListener('change', () => { drawZones(); prevKey = ''; same = 0; try { localStorage.setItem(fastKey(), $('optFast').checked ? '1' : '0'); } catch {} });
 $('optLive').addEventListener('change', () => { if (!$('optLive').checked) $('live').hidden = true; });
 document.addEventListener('visibilitychange', () => { if (document.hidden && scanning) stopCam(); });
 
@@ -1928,7 +1931,8 @@ async function setGame(g) {
   game = g; document.body.dataset.game = g;
   try { localStorage.setItem('kb_game', g); } catch {}
   for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-pressed', b.dataset.game === g);
-  $('fastRow').hidden = g !== 'mtg';
+  $('fastRow').hidden = !GAMES[g].fastZones;
+  if (GAMES[g].fastZones) { $('fastTxt').innerHTML = FAST_TXT[g]; try { $('optFast').checked = localStorage.getItem(fastKey()) === '1'; } catch { $('optFast').checked = false; } } else $('optFast').checked = false;
   lock = null; fillOpts(); let dk = ''; try { dk = localStorage.getItem('kb_deck_' + g) || ''; } catch {} fillDeckPick(dk); renderDecks(); drawZones(); showHits([]); choosing = false; addedUid = null; prevKey = ''; $('found').innerHTML = ''; $('find').value = '';
   $('find').disabled = true; $('dbInfo').textContent = 'Datenbank wird geladen …';
   renderColl();
@@ -1945,7 +1949,7 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '28 (24.12.2026)';
+const VERSION = '29 (24.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 /* Zurück-Wischen: erst Großansicht schließen, dann Reiter zurück, App erst beim zweiten Mal auf der Startseite verlassen */
 let backAt = 0;
