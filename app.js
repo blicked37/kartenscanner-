@@ -14,7 +14,7 @@ const GAMES = {
     vars: ['Normal', 'Holo', 'Reverse Holo', '1. Edition'],
     ocrLangs: 'eng',
     store: 'kb_pkmn',
-    zones: [[0, .885, .62, .115, 'code'], [.38, .885, .62, .115, 'code'], [.06, .025, .62, .075, 'title']],
+    zones: [[0, .845, .67, .155, 'code'], [.33, .845, .67, .155, 'code'], [.03, .01, .72, .1, 'title']],
     hint: 'Nummer unten auf der Karte muss im Rahmen gut lesbar sein.'
   },
   mtg: {
@@ -31,7 +31,7 @@ const GAMES = {
     vars: ['Normal', 'Parallel', 'Foil'],
     ocrLangs: 'eng',
     store: 'kb_op',
-    zones: [[.4, .87, .6, .13, 'code'], [.2, .82, .8, .18, 'code']],
+    zones: [[.32, .835, .68, .165, 'code'], [.12, .78, .88, .22, 'code']],
     hint: 'Kartennummer unten rechts (z. B. OP01-001) muss im Rahmen gut lesbar sein.'
   },
   ygo: {
@@ -39,7 +39,7 @@ const GAMES = {
     vars: ['Normal', '1. Auflage', 'Limitierte Auflage'],
     ocrLangs: 'eng',
     store: 'kb_ygo',
-    zones: [[.40, .705, .6, .07, 'code', 'Set-Nummer (z. B. LOB-DE005)'], [.25, .685, .75, .11, 'code', ''], [.0, .93, .5, .07, 'code', 'Passcode']],
+    zones: [[.33, .69, .67, .1, 'code', 'Set-Nummer (z. B. LOB-DE005)'], [.18, .665, .82, .145, 'code', ''], [.0, .9, .58, .1, 'code', 'Passcode']],
     hint: 'Set-Nummer rechts unter dem Bild (z. B. LOB-DE005) muss im Rahmen gut lesbar sein.'
   }
 };
@@ -1945,7 +1945,7 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '27 (24.12.2026)';
+const VERSION = '28 (24.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 /* Zurück-Wischen: erst Großansicht schließen, dann Reiter zurück, App erst beim zweiten Mal auf der Startseite verlassen */
 let backAt = 0;
