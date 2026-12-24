@@ -33,6 +33,14 @@ const GAMES = {
     store: 'kb_op',
     zones: [[.4, .87, .6, .13, 'code'], [.2, .82, .8, .18, 'code']],
     hint: 'Kartennummer unten rechts (z. B. OP01-001) muss im Rahmen gut lesbar sein.'
+  },
+  ygo: {
+    langs: ['Deutsch', 'Englisch', 'Sonstige'],
+    vars: ['Normal', '1. Auflage', 'Limitierte Auflage'],
+    ocrLangs: 'eng',
+    store: 'kb_ygo',
+    zones: [[.40, .705, .6, .07, 'code', 'Set-Nummer (z. B. LOB-DE005)'], [.25, .685, .75, .11, 'code', ''], [.0, .93, .5, .07, 'code', 'Passcode']],
+    hint: 'Set-Nummer rechts unter dem Bild (z. B. LOB-DE005) muss im Rahmen gut lesbar sein.'
   }
 };
 let game = 'pkmn';
@@ -46,8 +54,22 @@ const RAR_M = { c: 'Common', u: 'Uncommon', r: 'Rare', m: 'Mythic', s: 'Special'
 
 async function loadDB(g) {
   if (DB[g]) return DB[g];
-  const d = await (await fetch('data/' + ({ pkmn: 'pokemon', mtg: 'magic', op: 'onepiece' })[g] + '.json')).json();
-  if (g === 'op') {
+  const d = await (await fetch('data/' + ({ pkmn: 'pokemon', mtg: 'magic', op: 'onepiece', ygo: 'yugioh' })[g] + '.json')).json();
+  if (g === 'ygo') {
+    const sets = d.sets.map(([en, de, code, date], i) => ({ id: String(i), en, de: de || en, code, date: date || '' }));
+    const cards = d.cards.map((r, i) => ({ i, en: r[0], de: r[1] || '', kind: r[2], sub: r[3], cls: r[4], attr: r[5], race: r[6], lvl: r[7], atk: r[8], def: r[9], scale: r[10], tcg: r[11], goat: r[12], edi: r[13], pw: r[14], first: r[15], arrows: r[16], sets: new Set() }));
+    for (const c of cards) { c.extra = c.kind === 'M' && /fusion|synchro|xyz|link/.test(c.sub); c.nameHay = norm(c.en) + ' ' + norm(c.de); }
+    const prints = d.prints.map(([code, ci, si, rar, lang]) => ({ code, card: cards[ci], set: sets[si], rar, lang }));
+    const byCode = new Map(), byPw = new Map(), byEn = new Map(cards.map(c => [c.en, c])), bySet = new Map(), byCard = new Map();
+    for (const p of prints) {
+      p.card.sets.add(p.set.id);
+      if (!byCode.has(p.code)) byCode.set(p.code, []); byCode.get(p.code).push(p);
+      if (!bySet.has(p.set.id)) bySet.set(p.set.id, []); bySet.get(p.set.id).push(p);
+      if (!byCard.has(p.card.i)) byCard.set(p.card.i, []); byCard.get(p.card.i).push(p);
+    }
+    for (const c of cards) if (c.pw) byPw.set(c.pw, c);
+    DB.ygo = { sets, cards, prints, byCode, byPw, byEn, bySet, byCard, codes: new Set(sets.map(s => s.code)), count: prints.length };
+  } else if (g === 'op') {
     const sets = d.sets.map(([code, en, jp]) => ({ id: code, code, en, jp, de: en || jp, date: '' }));
     const cards = d.cards.map(r => ({ id: r[0], cat: r[1], col: r[2], cost: r[3], pow: r[4], ctr: r[5], attr: r[6], en: r[7], jp: r[8], tyEn: r[9], tyJp: r[10], fxEn: r[11], fxJp: r[12], trEn: r[13], trJp: r[14], blk: r[15], sets: new Set() }));
     for (const c of cards) { c.nameHay = norm(c.en) + ' ' + String(c.jp || '').toLowerCase() + ' ' + norm(c.id); c.hay = (c.fxEn + ' ' + c.fxJp + ' ' + (c.trEn ? '[trigger] ' + c.trEn : '') + ' ' + c.trJp).toLowerCase(); }
@@ -97,6 +119,45 @@ function hitFromO(p) { // One Piece
   const RAR = { Common: 'C', Uncommon: 'UC', Rare: 'R', SuperRare: 'SR', SecretRare: 'SEC', Leader: 'L', Special: 'SP', TreasureRare: 'TR', Promo: 'P' };
   const alt = /_p\d/.test(p.fid);
   return { uid: p.fid, de: '', en: p.card.en || p.card.jp, jp: p.card.jp, edition: p.set.en || p.set.jp, edition_en: p.set.en || p.set.jp, setcode: p.set.code, serie: '', nummer: p.base, seltenheit: (RAR[p.rar] || p.rar) + (alt ? ' · Parallel' : ''), year: '', date: '', vars: alt ? ['Parallel'] : ['Normal', 'Foil'], alt };
+}
+const RAR_Y = { C: 'Common', R: 'Rare', SR: 'Super Rare', UR: 'Ultra Rare', ScR: 'Secret Rare', UtR: 'Ultimate Rare', GR: 'Ghost Rare', GUR: 'Gold Rare', GScR: 'Gold Secret', PScR: 'Prismatic Secret', PlScR: 'Platinum Secret', StR: 'Starlight Rare', CR: "Collector's Rare", QCScR: 'Quarter Century Secret', SP: 'Short Print', SFR: 'Starfoil', MSR: 'Mosaic', SHR: 'Shatterfoil', CPR: 'Common Parallel', PGR: 'Premium Gold', PlR: 'Platinum Rare', EScR: 'Extra Secret', MLR: 'Millennium', '20ScR': '20th Secret', UPR: 'Ultra Parallel', SPR: 'Super Parallel', ScPR: 'Secret Parallel' };
+function hitFromY(p) { // Yu-Gi-Oh!
+  return { uid: p.code + '|' + p.rar, de: p.card.de, en: p.card.en, edition: p.set.de || p.set.en, edition_en: p.set.en, setcode: p.code.split('-')[0], serie: '', nummer: p.code, seltenheit: RAR_Y[p.rar] || p.rar, year: (p.set.date || '').slice(0, 4), date: p.set.date || '', vars: GAMES.ygo.vars, plang: p.lang === 'D' ? 'Deutsch' : 'Englisch' };
+}
+/* ---- Yu-Gi-Oh!: Set-Nummer (z. B. LOB-DE005, SDK-G001, MP19-EN050) oder 8-stelliger Passcode ---- */
+const yFix = s => s.replace(/O/g, '0').replace(/[IL|]/g, '1').replace(/S/g, '5').replace(/B/g, '8').replace(/Z/g, '2');
+function yParse(text) {
+  const D = DB.ygo, T = text.toUpperCase().replace(/[–—_~]/g, '-').replace(/[|\\]/g, ' ');
+  const found = new Map(); let m, lang = '';
+  const add = (code, mid) => { const ps = D.byCode.get(code); if (!ps) return false; for (const p of ps) found.set(p.code + '|' + p.rar + '|' + p.set.id, p); if (/^(DE|G)/.test(mid)) lang = 'Deutsch'; else if (!lang) lang = 'Englisch'; return true; };
+  // Set-Kürzel - [Sprachbuchstaben] Nummer; O/0, I/1 usw. werden in der Nummer verziehen, alle Aufteilungen werden probiert
+  const re = /\b([A-Z0-9]{2,5})\s?-\s?([A-Z0-9]{2,8})\b/g;
+  while ((m = re.exec(T))) {
+    const pres = [m[1]]; if (/[0O]/.test(m[1])) pres.push(m[1].replace(/0/g, 'O'), m[1].replace(/O/g, '0'));
+    const tok = m[2]; let ok = false;
+    for (const pre of pres) {
+      for (let k = Math.min(4, tok.length - 2); k >= 0 && !ok; k--) {
+        const mid = tok.slice(0, k); if (!/^[A-Z]*$/.test(mid)) continue;
+        const tail = tok.slice(k);
+        for (const t of [yFix(tail), tail.length > 3 ? yFix(tail.slice(0, 3)) + tail.slice(3) : null]) if (t && /^[A-Z]?\d{2,3}[A-Z]?$/.test(t) && add(pre + '-' + mid + t, mid)) { ok = true; break; }
+      }
+      if (ok) break;
+    }
+  }
+  // Passcode (8 Ziffern unten links) grenzt die Karte ein oder ersetzt die Set-Nummer
+  const pws = (T.replace(/O/g, '0').match(/\b\d{7,8}\b/g) || []).map(Number).filter(n => D.byPw.has(n));
+  let ps = [...found.values()];
+  if (ps.length && pws.length) {
+    const cs = new Set(pws.map(n => D.byPw.get(n).i)), f = ps.filter(p => cs.has(p.card.i));
+    if (f.length) ps = f;
+    else { // Nummer und Passcode widersprechen sich: dem Passcode glauben, möglichst im selben Set
+      const pre = new Set(ps.map(p => p.code.replace(/\d+[A-Z]?$/, ''))), all = [...cs].flatMap(i => D.byCard.get(i) || []), same = all.filter(p => pre.has(p.code.replace(/\d+[A-Z]?$/, '')));
+      ps = same.length ? same : [];
+    }
+  }
+  let list = ps.map(hitFromY);
+  if (!list.length) for (const n of pws) list.push(...(D.byCard.get(D.byPw.get(n).i) || []).map(hitFromY).sort(byDate));
+  return { list, sure: list.length === 1 ? list[0] : null, lang };
 }
 const byDate = (a, b) => (b.date || '').localeCompare(a.date || '');
 /* ---- One Piece: Kartennummer lesen (z. B. OP01-001, ST10-005, EB02-010, P-042) ---- */
@@ -219,7 +280,7 @@ function deckAdd(d, k, c, n = 1) {
 let lastAdd = null, lastLang = '';
 const langPref = () => $('optLang').value === 'auto' ? (lastLang || 'Deutsch') : $('optLang').value;
 function addCard(h, opts = {}) {
-  const lang = opts.lang || langPref();
+  const lang = opts.lang || (game === 'ygo' && h.plang && $('optLang').value === 'auto' ? h.plang : langPref());
   const variante = opts.variante || (game === 'op' && h.alt ? 'Parallel' : (game === 'op' && $('optVar').value === 'Parallel' ? 'Normal' : $('optVar').value));
   const name = (lang === 'Deutsch' && h.de) ? h.de : (h.en || h.de);
   const c = { uid: h.uid, name, name_en: h.en, name_de: h.de, edition: h.edition, edition_en: h.edition_en, setcode: h.setcode, serie: h.serie, nummer: h.nummer, seltenheit: h.seltenheit, variante, sprache: lang };
@@ -230,7 +291,7 @@ function addCard(h, opts = {}) {
   if (d && (blocked = ruleBlock(d, c))) d = null;
   if (d) { deckAdd(d, k, c); persistDecks(); }
   lastAdd = { g: game, k, old, deck: d?.id || null };
-  $('toastTxt').textContent = '✓ ' + name + ' (' + (h.setcode ? h.setcode + ' ' : '') + h.nummer + ')' + (old ? ' – jetzt ' + (old + 1) + '×' : ' eingetragen') + (d ? ' · auch in „' + d.name + '“' : '') + (blocked ? ' · nicht ins Deck: ' + blocked : '');
+  $('toastTxt').textContent = '✓ ' + name + ' (' + (h.setcode && !String(h.nummer).startsWith(h.setcode) ? h.setcode + ' ' : '') + h.nummer + ')' + (old ? ' – jetzt ' + (old + 1) + '×' : ' eingetragen') + (d ? ' · auch in „' + d.name + '“' : '') + (blocked ? ' · nicht ins Deck: ' + blocked : '');
   $('toast').hidden = false; $('btnUndo').disabled = false;
   if ($('optSound').checked) feedback();
   renderColl(); renderDecks();
@@ -271,18 +332,25 @@ function uidOf(g, c) {
   const D = DB[g]; if (!D) return '';
   if (g === 'mtg') return c.setcode && c.nummer ? c.setcode + ':' + c.nummer : '';
   if (g === 'op') return c.nummer || '';
+  if (g === 'ygo') return c.nummer || '';
   const hit = D.cards.find(x => (x.set.de || x.set.en) === c.edition && hitFromP(x).nummer === c.nummer);
   return hit ? hit.set.id + ':' + hit.id : '';
 }
 /* schlichter Such-Link ohne Werbe- und Weiterleitungsanhängsel */
 function cmLink(g, c) {
   const name = String(c.name_en || c.name || '').replace(/\s+/g, ' ').trim();
-  return 'https://www.cardmarket.com/de/' + ({ mtg: 'Magic', pkmn: 'Pokemon', op: 'OnePiece' })[g] + '/Products/Search?searchString=' + encodeURIComponent(g === 'op' ? (c.nummer || name) : name);
+  return 'https://www.cardmarket.com/de/' + ({ mtg: 'Magic', pkmn: 'Pokemon', op: 'OnePiece', ygo: 'YuGiOh' })[g] + '/Products/Search?searchString=' + encodeURIComponent(g === 'op' ? (c.nummer || name) : name);
 }
 async function getJSON(url) { const r = await fetch(url, { headers: { Accept: 'application/json' } }); if (!r.ok) throw new Error(r.status); return r.json(); }
 async function fetchPrice(g, c) {
   try {
     if (g === 'op') return null;
+    if (g === 'ygo') {
+      const x = ygoCardOf(c); if (!x?.pw) return null;
+      const j = await getJSON('https://db.ygoprodeck.com/api/v7/cardinfo.php?id=' + x.pw);
+      const v = parseFloat(j?.data?.[0]?.card_prices?.[0]?.cardmarket_price);
+      return { uid: c.uid || '', preis: v > 0 ? v : null, preis_datum: Date.now(), preis_link: cmLink('ygo', c) };
+    }
     const uid = uidOf(g, c); if (!uid) return null;
     const [a, b] = uid.split(':');
     if (g === 'pkmn') {
@@ -326,7 +394,7 @@ function status(t) { $('status').textContent = t; }
 function hitHTML(h, i) {
   const lang = langPref(), show = (lang === 'Deutsch' && h.de) ? h.de : (h.en || h.de);
   const other = show !== h.en && h.en ? ' <small style="display:inline">(' + esc(h.en) + ')</small>' : '';
-  return `<button class="hit" data-h="${i}"><span class="nr">${h.setcode ? esc(h.setcode) + '<br>' : ''}${esc(h.nummer)}</span>
+  return `<button class="hit" data-h="${i}"><span class="nr">${h.setcode && !String(h.nummer).startsWith(h.setcode) ? esc(h.setcode) + '<br>' : ''}${esc(h.nummer)}</span>
     <span>${esc(show)}${other}<small>${esc([h.edition, h.year, h.seltenheit].filter(Boolean).join(' · '))}</small></span><span class="plus" aria-hidden="true">+</span></button>`;
 }
 let hitList = [], foundList = [];
@@ -352,6 +420,17 @@ function doFind() {
     const m = raw.toLowerCase().match(/^([a-z]{0,3})\s*(\d{1,3})\s*\/\s*(\d{1,3})$/);
     if (m) res = pMatch(m[1].toUpperCase(), +m[2], +m[3], m[1].toUpperCase());
     else { const w = raw.toLowerCase().split(/\s+/); res = D.cards.filter(c => { const s = (c.de + ' ' + c.en + ' ' + c.set.de + ' ' + c.set.en + ' ' + c.set.code + ' ' + c.id).toLowerCase(); return w.every(x => s.includes(x)); }).map(hitFromP).sort(byDate); }
+  } else if (game === 'ygo') {
+    const U = raw.toUpperCase().replace(/\s+/g, '');
+    if (D.byCode.has(U)) res = D.byCode.get(U).map(hitFromY);
+    else if (/^\d{7,8}$/.test(U) && D.byPw.has(+U)) res = (D.byCard.get(D.byPw.get(+U).i) || []).map(hitFromY).sort(byDate);
+    else if (D.codes.has(U)) { const sts = D.sets.filter(st => st.code === U); for (const st of sts) res.push(...(D.bySet.get(st.id) || []).map(hitFromY)); res.sort((a, b) => a.nummer.localeCompare(b.nummer)); }
+    else {
+      const w = raw.split(/\s+/).map(norm).filter(Boolean);
+      const cs = D.cards.filter(c => w.every(x => c.nameHay.includes(x))).sort((a, b) => Math.min(a.en.length, (a.de || a.en).length) - Math.min(b.en.length, (b.de || b.en).length)).slice(0, 12);
+      const de = langPref() === 'Deutsch';
+      for (const c of cs) res.push(...(D.byCard.get(c.i) || []).filter(p => (p.lang === 'D') === de).map(hitFromY).sort(byDate), ...(D.byCard.get(c.i) || []).filter(p => (p.lang === 'D') !== de).map(hitFromY).sort(byDate));
+    }
   } else if (game === 'op') {
     const U = raw.toUpperCase().replace(/\s+/g, ''), m = U.match(/^(OP|ST|EB|PRB|P)(\d{2})?-?(\d{3})$/);
     if (m) res = (D.byBaseP.get(m[1] + (m[2] || '') + '-' + m[3]) || []).map(hitFromO);
@@ -429,6 +508,7 @@ $('list').addEventListener('click', e => {
 function setsOf(g = game) {
   const D = DB[g]; if (!D) return [];
   if (g === 'op') return D.sets.map(st => ({ id: st.code, label: st.en || st.jp, alt: st.jp, code: st.code, date: '' }));
+  if (g === 'ygo') return D.sets.map(st => ({ id: st.id, label: langPref() === 'Englisch' ? st.en : st.de, alt: st.en, code: st.code, date: st.date || '' }));
   return g === 'pkmn' ? D.sets.map(st => ({ id: st.id, label: st.de || st.en, alt: st.en, code: st.code || '', date: st.date || '', n: st.n }))
     : D.sets.map(st => ({ id: st.code, label: st.de || st.en, alt: st.en, code: st.code, date: st.date || '' }));
 }
@@ -443,7 +523,7 @@ function fillSetPick() {
 }
 function renderSetView() {
   const D = DB[game], id = $('setPick').value; if (!D || !id) { $('setView').innerHTML = ''; return; }
-  const hits = game === 'pkmn' ? D.cards.filter(c => c.set.id === id).map(hitFromP) : game === 'op' ? (D.bySet.get(id) || []).map(hitFromO) : (D.bySet.get(id) || []).map(hitFromM);
+  const hits = game === 'pkmn' ? D.cards.filter(c => c.set.id === id).map(hitFromP) : game === 'op' ? (D.bySet.get(id) || []).map(hitFromO) : game === 'ygo' ? (D.bySet.get(id) || []).filter(p => (p.lang === 'D') === (langPref() !== 'Englisch')).map(hitFromY) : (D.bySet.get(id) || []).map(hitFromM);
   hits.sort((a, b) => nrVal(a.nummer) - nrVal(b.nummer) || String(a.nummer).localeCompare(String(b.nummer)));
   const have = new Map();
   for (const c of Object.values(coll())) {
@@ -491,7 +571,7 @@ $('optDeck').addEventListener('change', () => {
   renderDecks(); renderColl(); try { localStorage.setItem('kb_deck_' + game, lastDeckPick); } catch {}
 });
 function createDeck(name) {
-  const d = { id: 'd' + Date.now().toString(36), name, cards: {}, format: ({ pkmn: 'standard', op: 'std' })[game] || '' };
+  const d = { id: 'd' + Date.now().toString(36), name, cards: {}, format: ({ pkmn: 'standard', op: 'std', ygo: 'tcg' })[game] || '' };
   decks().push(d); persistDecks();
   fillDeckPick(d.id); try { localStorage.setItem('kb_deck_' + game, d.id); } catch {}
   renderDecks(); renderColl();
@@ -512,7 +592,8 @@ $('newDeck').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnNew
 const FORMATS_G = {
   mtg: { '': 'freies Deck', constructed: 'Konstruiert (60 Karten, max. 4 gleiche)', commander: 'Commander (100 Karten, je 1×, Farbidentität)' },
   pkmn: { '': 'freies Deck', standard: 'Standard (60 Karten, max. 4 gleiche, aktuelle Regulation-Zeichen)', expanded: 'Erweitert (60 Karten, ab Schwarz & Weiß)' },
-  op: { '': 'freies Deck', std: 'Standard (1 Leader + 50 Karten, max. 4 gleiche, Leader-Farben)' }
+  op: { '': 'freies Deck', std: 'Standard (1 Leader + 50 Karten, max. 4 gleiche, Leader-Farben)' },
+  ygo: { '': 'freies Deck', basis: 'Ohne Bannliste (40–60 Main, max. 15 Extra und 15 Side, max. 3 gleiche)', tcg: 'TCG Advanced (aktuelle Bannliste)', goat: 'Goat (April 2005, Karten bis Sommer 2005)', edison: 'Edison (März 2010, Karten bis April 2010)' }
 };
 const FORMATS = FORMATS_G.mtg;
 const oraFor = c => (ORA && c?.name_en) ? ORA.byEn.get(c.name_en) || null : null;
@@ -535,8 +616,21 @@ async function loadPkText() {
   })();
   try { return await pkLoading; } catch (e) { pkLoading = null; throw e; }
 }
-async function loadText(g = game) { if (g === 'mtg') return loadOracle(); if (g === 'pkmn') return loadPkText(); return loadDB('op'); }
-const textReady = (g = game) => g === 'mtg' ? !!ORA : g === 'pkmn' ? !!PKO : !!DB.op;
+/* Yu-Gi-Oh!-Kartentexte (deutsch + englisch) */
+let YGT = null, ygtLoading = null;
+async function loadYgoText() {
+  if (YGT) return YGT;
+  if (!ygtLoading) ygtLoading = (async () => {
+    await loadDB('ygo');
+    if ($('bCount')) $('bCount').textContent = 'Lade Kartentexte (ca. 10 MB, nur beim ersten Mal) …';
+    const j = await (await fetch('data/yugioh_text.json')).json();
+    DB.ygo.cards.forEach((c, i) => { const t = j.t[i] || ['', '']; c.txEn = t[0]; c.txDe = t[1]; c.hay = (t[0] + ' ' + t[1]).toLowerCase(); });
+    YGT = true; return YGT;
+  })();
+  try { return await ygtLoading; } catch (e) { ygtLoading = null; throw e; }
+}
+async function loadText(g = game) { if (g === 'mtg') return loadOracle(); if (g === 'pkmn') return loadPkText(); if (g === 'ygo') return loadYgoText(); return loadDB('op'); }
+const textReady = (g = game) => g === 'mtg' ? !!ORA : g === 'pkmn' ? !!PKO : g === 'ygo' ? !!YGT : !!DB.op;
 const PT = { G: 'Pflanze', R: 'Feuer', W: 'Wasser', L: 'Elektro', P: 'Psycho', F: 'Kampf', D: 'Finsternis', M: 'Metall', Y: 'Fee', N: 'Drache', C: 'Farblos' };
 const PT_EN = { Grass: 'G', Fire: 'R', Water: 'W', Lightning: 'L', Psychic: 'P', Fighting: 'F', Darkness: 'D', Metal: 'M', Fairy: 'Y', Dragon: 'N' };
 const PSTAGE = { Basic: 'Basis', Stage1: 'Phase 1', Stage2: 'Phase 2', VMAX: 'VMAX', VSTAR: 'VSTAR', MEGA: 'Mega', BREAK: 'TURBO', 'LEVEL-UP': 'LV.X', 'V-UNION': 'V-UNION', RESTORED: 'Fossil', Baby: 'Baby' };
@@ -586,13 +680,34 @@ function opImgFor(c) {
   const jp = c.sprache === 'Japanisch' || (pr && !(pr.img & 1));
   return opImg(fid, jp);
 }
-/* Besitz zählt je Spiel nach Name (Magic, Pokémon) bzw. Kartennummer (One Piece) */
+function ygoCardOf(c) {
+  const D = DB.ygo; if (!D) return null;
+  const x = c.name_en && D.byEn.get(c.name_en); if (x) return x;
+  const code = String(c.uid || c.nummer || '').split('|')[0]; const ps = D.byCode.get(code); return ps ? ps[0].card : null;
+}
+/* YGOPRODeck möchte nicht dauerhaft direkt verlinkt werden: der Service Worker speichert jedes Bild einmal (Cache „kimg-ygo“) */
+const ygoImg = (x, small) => x?.pw ? { src: `https://images.ygoprodeck.com/images/${small ? 'cards_small' : 'cards'}/${x.pw}.jpg`, alt: small ? `https://images.ygoprodeck.com/images/cards/${x.pw}.jpg` : '' } : { src: '', alt: '' };
+const YATTR = { DARK: 'Finsternis', LIGHT: 'Licht', EARTH: 'Erde', WATER: 'Wasser', FIRE: 'Feuer', WIND: 'Wind', DIVINE: 'Göttlich' };
+const YRACE = { warrior: 'Krieger', machine: 'Maschine', fiend: 'Unterweltler', dragon: 'Drache', spellcaster: 'Hexer', fairy: 'Fee', beast: 'Ungeheuer', 'winged beast': 'Geflügeltes Ungeheuer', cyberse: 'Cyberse', aqua: 'Aqua', rock: 'Fels', insect: 'Insekt', plant: 'Pflanze', zombie: 'Zombie', 'beast-warrior': 'Ungeheuer-Krieger', psychic: 'Psi', reptile: 'Reptil', pyro: 'Pyro', fish: 'Fisch', dinosaur: 'Dinosaurier', thunder: 'Donner', wyrm: 'Wyrm', 'sea serpent': 'Seeschlange', illusion: 'Illusion', 'divine-beast': 'Göttliches Ungeheuer', 'creator god': 'Schöpfergott' };
+const YSUB = { normal: 'Normal', quickplay: 'Schnell', continuous: 'Permanent', equip: 'Ausrüstung', field: 'Spielfeld', ritual: 'Ritual', counter: 'Konter' };
+const YFRAME = { fusion: 'Fusion', synchro: 'Synchro', xyz: 'Xyz', link: 'Link', ritual: 'Ritual', pendulum: 'Pendel' };
+function ygoTypeLine(x, de = true) {
+  if (x.kind === 'S') return (de ? 'Zauberkarte' : 'Spell') + (x.sub && x.sub !== 'normal' ? ' · ' + (de ? YSUB[x.sub] : x.sub) : '');
+  if (x.kind === 'T') return (de ? 'Fallenkarte' : 'Trap') + (x.sub && x.sub !== 'normal' ? ' · ' + (de ? YSUB[x.sub] : x.sub) : '');
+  const fr = x.sub.split('|').filter(Boolean).map(f => YFRAME[f] || f), cl = x.cls.split('|').filter(Boolean).map(c => ({ normal: 'Normal', effect: 'Effekt', tuner: 'Empfänger', flip: 'Flipp', spirit: 'Spirit', union: 'Union', gemini: 'Zwilling', toon: 'Toon' })[c] || c);
+  const lv = x.lvl < 0 ? '' : /link/.test(x.sub) ? 'LINK-' + x.lvl : (/xyz/.test(x.sub) ? 'Rang ' : 'Stufe ') + x.lvl;
+  const ad = (x.atk === -2 ? '?' : x.atk) + (/link/.test(x.sub) ? '' : ' / ' + (x.def === -2 ? '?' : x.def));
+  return [(YRACE[x.race] || x.race), [...fr, ...cl].join('/'), YATTR[x.attr] || x.attr, lv, x.atk >= -2 && x.atk !== -1 ? 'ATK ' + ad : ''].filter(Boolean).join(' · ');
+}
+/* Besitz zählt je Spiel nach Name (Magic, Pokémon, Yu-Gi-Oh!) bzw. Kartennummer (One Piece) */
 const ownKey = (c, g = game) => g === 'op' ? opBase(c) : (c.name_en || c.name || '');
 /* Gruppe einer Deckkarte */
 const GROUPS = {
   mtg: [['cmd', 'Commander'], ['crea', 'Kreaturen'], ['art', 'Artefakte'], ['ench', 'Verzauberungen'], ['pw', 'Planeswalker'], ['inst', 'Spontanzauber'], ['sorc', 'Hexereien'], ['battle', 'Kämpfe'], ['land', 'Länder'], ['other', 'Sonstige'], ['side', 'Sideboard']],
   pkmn: [['poke', 'Pokémon'], ['trainer', 'Trainer', [['sup', 'Unterstützer'], ['item', 'Items'], ['tool', 'Ausrüstung'], ['stad', 'Stadien'], ['tro', 'Sonstige Trainer']]], ['energy', 'Energie'], ['other', 'Sonstige']],
-  op: [['leader', 'Leader'], ['char', 'Charaktere'], ['event', 'Events'], ['stage', 'Stages'], ['other', 'Sonstige']]
+  op: [['leader', 'Leader'], ['char', 'Charaktere'], ['event', 'Events'], ['stage', 'Stages'], ['other', 'Sonstige']],
+  ygo: [['mon', 'Monster', [['mnorm', 'Normale Monster'], ['meff', 'Effektmonster'], ['mrit', 'Ritualmonster'], ['mpend', 'Pendelmonster']]], ['spell', 'Zauber'], ['trap', 'Fallen'],
+    ['extra', 'Extra-Deck', [['xfus', 'Fusion'], ['xsyn', 'Synchro'], ['xxyz', 'Xyz'], ['xlink', 'Link']]], ['other', 'Sonstige'], ['side', 'Side-Deck']]
 };
 function grpOf(c, g = game, d) {
   if (g === 'mtg') {
@@ -605,6 +720,12 @@ function grpOf(c, g = game, d) {
     const x = pkCardOf(c), o = x?.o; if (!o) return 'other';
     if (o.cat === 'P') return 'poke'; if (o.cat === 'E') return 'energy';
     return { Supporter: 'sup', Item: 'item', Tool: 'tool', Stadium: 'stad' }[o.tt] || 'tro';
+  }
+  if (g === 'ygo') {
+    const x = ygoCardOf(c); if (!x) return 'other';
+    if (x.kind === 'S') return 'spell'; if (x.kind === 'T') return 'trap';
+    if (x.extra) return /link/.test(x.sub) ? 'xlink' : /xyz/.test(x.sub) ? 'xxyz' : /synchro/.test(x.sub) ? 'xsyn' : 'xfus';
+    return /ritual/.test(x.sub) ? 'mrit' : /pendulum/.test(x.sub) ? 'mpend' : /normal/.test(x.cls) && !/effect/.test(x.cls) ? 'mnorm' : 'meff';
   }
   const x = opCardOf(c); if (!x) return 'other';
   return { L: 'leader', C: 'char', E: 'event', S: 'stage' }[x.cat] || 'other';
@@ -619,6 +740,7 @@ function imgFor(c, g = game) {
     return alt;
   }
   if (g === 'pkmn') return pkImg(pkCardOf(c));
+  if (g === 'ygo') return ygoImg(ygoCardOf(c));
   return opImgFor(c);
 }
 const mainN = d => Object.values(d.cards).reduce((s, c) => s + c.anzahl, 0);
@@ -656,6 +778,14 @@ function ruleBlock(d, c, add = 1) {
     if (/ACE SPEC/i.test(x.rar) && Object.values(d.cards).some(y => /ACE SPEC/i.test(pkCardOf(y)?.rar || '') && y.name_en !== x.en)) return 'Nur 1 ASS-KLASSE-Karte (ACE SPEC) pro Deck.';
     return '';
   }
+  if (game === 'ygo') {
+    const x = ygoCardOf(c); if (!x) return '';
+    const nm = c.name || x.de || x.en, lim = ygoLimit(d, x);
+    if (lim === 0) return nm + (ygoLeg(d, x) === 4 ? ' ist in diesem Format nicht erlaubt (noch nicht erschienen bzw. nicht im TCG).' : ' ist in diesem Format verboten.');
+    const have = allEntries(d).filter(([, y]) => y.name_en === x.en).reduce((s, [, y]) => s + y.anzahl, 0);
+    if (have + add > lim) return lim < 3 ? nm + ' ist ' + (lim === 1 ? 'limitiert (höchstens 1×).' : 'semi-limitiert (höchstens 2×).') : 'Höchstens 3 Karten mit dem Namen „' + nm + '“.';
+    return '';
+  }
   const x = opCardOf(c); if (!x) return '';
   const L = opLeader(d);
   if (x.cat === 'L') return L && L.id !== x.id ? 'Ein Deck hat genau 1 Leader – erst „' + (L.en || L.jp) + '“ entfernen.' : (L ? 'Der Leader ist schon im Deck.' : '');
@@ -664,6 +794,8 @@ function ruleBlock(d, c, add = 1) {
   if (L && L.col && ![...x.col].some(k => L.col.includes(k))) return (x.en || x.jp) + ' hat keine Farbe des Leaders.';
   return '';
 }
+const ygoLeg = (d, x) => d.format === 'goat' ? x.goat : d.format === 'edison' ? x.edi : d.format === 'tcg' ? x.tcg : 0;
+const ygoLimit = (d, x) => [3, 2, 1, 0, 0][ygoLeg(d, x)] ?? 3;
 function deckIssues(d) {
   if (!d.format || !textReady()) return [];
   const out = [], n = mainN(d);
@@ -695,6 +827,20 @@ function deckIssues(d) {
     if (!basic) out.push('Kein Basis-Pokémon im Deck');
     if (ace > 1) out.push(ace + ' ASS-KLASSE-Karten (erlaubt: 1)');
     if (radiant > 1) out.push(radiant + ' Strahlende Pokémon (erlaubt: 1)');
+    return out;
+  }
+  if (game === 'ygo') {
+    let main = 0, extra = 0; const byName = new Map();
+    for (const c of Object.values(d.cards)) { const x = ygoCardOf(c); if (x?.extra) extra += c.anzahl; else main += c.anzahl; }
+    for (const [, c] of allEntries(d)) byName.set(c.name_en, (byName.get(c.name_en) || 0) + c.anzahl);
+    if (main < 40) out.push('Main-Deck: ' + main + ' von mindestens 40 Karten'); else if (main > 60) out.push('Main-Deck: ' + main + ' von höchstens 60 Karten');
+    if (extra > 15) out.push('Extra-Deck: ' + extra + ' von höchstens 15 Karten');
+    if (sideN(d) > 15) out.push('Side-Deck: ' + sideN(d) + ' von höchstens 15 Karten');
+    for (const [nm, cnt] of byName) {
+      const x = DB.ygo.byEn.get(nm); if (!x) continue; const lim = ygoLimit(d, x), de = x.de || x.en;
+      if (lim === 0 && cnt) out.push(de + (ygoLeg(d, x) === 4 ? ' ist in diesem Format nicht erlaubt' : ' ist verboten'));
+      else if (cnt > lim) out.push(`${cnt}× ${de} (erlaubt: ${lim}${lim < 3 ? (lim === 1 ? ', limitiert' : ', semi-limitiert') : ''})`);
+    }
     return out;
   }
   const leaders = Object.values(d.cards).filter(c => opCardOf(c)?.cat === 'L'), L = opLeader(d);
@@ -743,6 +889,22 @@ const OFUNCS = [
   ['[Blocker]', /\[Blocker\]/], ['[Eile / Rush]', /\[Rush\]/], ['[Doppelangriff]', /\[Double Attack\]/], ['[Verbannen / Banish]', /\[Banish\]/],
   ['[Beim Spielen]', /\[On Play\]/], ['[Beim Angreifen]', /\[When Attacking\]/], ['[Konter]-Events', /\[Counter\]/], ['[Trigger]', /\[Trigger\]/],
   ['K.O. von Charakteren', /\bK\.?O\.?\b/], ['Karten ziehen', /\bdraw \d+ cards?/i], ['Ruhen lassen (rest)', /\brest up to/i], ['Zurück auf die Hand / unter das Deck', /return[^.]*(to the owner's hand|hand)|place[^.]*at the bottom of the owner's deck/i], ['DON!! hinzufügen', /add up to \d+ DON!!/i]
+];
+const YFUNCS = [
+  ['Karten ziehen', /\bdraw (1|2|3|a|\d+) cards?|\bdraw cards? equal/],
+  ['Karten aus dem Deck suchen', /add (1|one|up to \d+) [^.]*from your deck to your hand|search your deck/],
+  ['Karten zerstören', /destroy (1|one|up to \d+|all|that|those|it|target|as many)/],
+  ['Karten verbannen', /\bbanish (1|one|up to \d+|all|that|those|it|target|cards?)/],
+  ['Annullieren (negate)', /\bnegate\b/],
+  ['Beschwörung aus dem Friedhof', /special summon[^.]*from (your|either player's|the) (gy|graveyard)/],
+  ['Spezialbeschwörung aus dem Deck', /special summon[^.]*from your deck/],
+  ['Auf den Friedhof legen (Deck)', /send (1|up to \d+|cards?|\w+)[^.]*from your deck to the (gy|graveyard)/],
+  ['Zurück auf die Hand', /return [^.]* to the hand/],
+  ['Schaden zufügen (Burn)', /inflict \d+ damage|inflict damage to your opponent/],
+  ['Lebenspunkte gewinnen', /gain \d+ lp|gain lp equal|gain life points/],
+  ['Spielmarken (Token)', /token/],
+  ['Kontrolle übernehmen', /take control of/],
+  ['Handkarten abwerfen lassen', /opponent (discards|sends? \d+ cards? from their hand)/]
 ];
 const TYPES_DE = [['Creature', 'Kreaturen'], ['Instant', 'Spontanzauber'], ['Sorcery', 'Hexereien'], ['Artifact', 'Artefakte'], ['Enchantment', 'Verzauberungen'], ['Planeswalker', 'Planeswalker'], ['Battle', 'Kämpfe'], ['Land', 'Länder']];
 const COLOR_DE = { W: 'Weiß', U: 'Blau', B: 'Schwarz', R: 'Rot', G: 'Grün' };
@@ -796,6 +958,30 @@ function deckStats(d) {
     const fb = funcBlock(fr, PFUNCS); if (fb) B.push({ id: 'func', t: 'Was das Deck kann', h: fb, wide: 1 });
     return B;
   }
+  if (game === 'ygo') {
+    const cats = { Monster: 0, Zauber: 0, Fallen: 0 }, lv = new Array(13).fill(0), attrs = {}, races = {}, sp = {}, tr = {}, ex = {}, atk = {}, fr = []; let atkS = 0, atkN = 0;
+    for (const c of ent) {
+      const x = ygoCardOf(c); if (!x) continue; const n = c.anzahl;
+      fr.push([n, (x.txEn || '').toLowerCase(), c.name || x.de || x.en]);
+      if (x.extra) { const k = /link/.test(x.sub) ? 'Link' : /xyz/.test(x.sub) ? 'Xyz' : /synchro/.test(x.sub) ? 'Synchro' : 'Fusion'; ex[k] = (ex[k] || 0) + n; continue; }
+      if (x.kind === 'S') { cats.Zauber += n; const k = YSUB[x.sub] || 'Normal'; sp[k] = (sp[k] || 0) + n; continue; }
+      if (x.kind === 'T') { cats.Fallen += n; const k = YSUB[x.sub] || 'Normal'; tr[k] = (tr[k] || 0) + n; continue; }
+      cats.Monster += n; if (x.lvl > 0) lv[Math.min(12, x.lvl)] += n;
+      attrs[x.attr] = (attrs[x.attr] || 0) + n; const r = YRACE[x.race] || x.race; races[r] = (races[r] || 0) + n;
+      if (x.atk >= 0) { atkS += x.atk * n; atkN += n; const b = x.atk >= 3000 ? '3000+' : x.atk >= 2000 ? '2000–2999' : x.atk >= 1000 ? '1000–1999' : '0–999'; atk[b] = (atk[b] || 0) + n; }
+    }
+    const topR = Object.fromEntries(Object.entries(races).sort((a, b) => b[1] - a[1]).slice(0, 8));
+    B.push({ id: 'cats', t: 'Main-Deck', h: bars(cats) });
+    B.push({ id: 'lv', t: 'Monster nach Stufe <small>(Main-Deck)</small>', h: curveHTML(lv.slice(1), ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12']) });
+    B.push({ id: 'attr', t: 'Attribute', h: bars(attrs, k => YATTR[k] || k, k => 'ya' + k) });
+    B.push({ id: 'race', t: 'Häufigste Monstertypen', h: bars(topR) });
+    B.push({ id: 'atk', t: `Angriff der Monster <small>Ø ${atkN ? Math.round(atkS / atkN) : '–'} ATK</small>`, h: bars(Object.fromEntries(['0–999', '1000–1999', '2000–2999', '3000+'].map(k => [k, atk[k] || 0]))) });
+    B.push({ id: 'sp', t: 'Zauberkarten', h: bars(sp) });
+    B.push({ id: 'tr', t: 'Fallenkarten', h: bars(tr) });
+    B.push({ id: 'ex', t: 'Extra-Deck', h: bars(ex) });
+    const fb = funcBlock(fr, YFUNCS); if (fb) B.push({ id: 'func', t: 'Was das Deck kann', h: fb, wide: 1 });
+    return B;
+  }
   const curve = new Array(11).fill(0), colors = {}, ctr = { 'ohne Konter': 0, '+1000': 0, '+2000': 0 }, pow = {}, types = {}, cats = {}, fr = [];
   for (const c of ent) {
     const x = opCardOf(c); if (!x) continue; const n = c.anzahl;
@@ -834,6 +1020,7 @@ async function fetchDeckPrice(g, c) {
       const v = j.prices?.eur ?? j.prices?.eur_foil; return v == null ? null : parseFloat(v);
     }
     if (g === 'pkmn') { const x = pkCardOf(c); if (!x) return null; const p = await fetchPrice('pkmn', { ...c, uid: x.set.id + ':' + x.id }); return p?.preis ?? null; }
+    if (g === 'ygo') { const p = await fetchPrice('ygo', c); return p?.preis ?? null; }
   } catch {}
   return null;
 }
@@ -843,7 +1030,7 @@ const openDecks = new Set(), openStats = new Set(), closedBlk = new Set(), close
 const dPrice = () => $('dPrice').checked;
 function deckText(d) {
   const line = (c, n) => game === 'mtg' ? (c.setcode ? `${n} ${c.name_en || c.name} (${c.setcode}) ${c.nummer}` : `${n} ${c.name_en || c.name}`)
-    : game === 'op' ? `${n}x${opBase(c)}` : `${n} ${c.name_en || c.name} ${c.setcode || ''} ${String(c.nummer || '').replace(/\/.*/, '')}`.replace(/\s+/g, ' ').trim();
+    : game === 'op' ? `${n}x${opBase(c)}` : game === 'ygo' ? `${n} ${c.name || c.name_en}${c.nummer ? ' (' + c.nummer + ')' : ''}` : `${n} ${c.name_en || c.name} ${c.setcode || ''} ${String(c.nummer || '').replace(/\/.*/, '')}`.replace(/\s+/g, ' ').trim();
   const out = [];
   for (const [gid, lab, sub] of GROUPS[game]) {
     if (gid === 'side') continue;
@@ -856,17 +1043,18 @@ function deckText(d) {
     out.push('');
   }
   const side = Object.values(d.side || {});
-  if (side.length) { out.push('Sideboard: ' + sideN(d)); out.push(...side.map(c => line(c, c.anzahl))); }
+  if (side.length) { out.push((game === 'ygo' ? 'Side-Deck: ' : 'Sideboard: ') + sideN(d)); out.push(...side.map(c => line(c, c.anzahl))); }
   return out.join('\n').trim();
 }
 function cardRowHTML(d, k, c, side, cmd) {
   const pr = dPrice() ? priceFor(k, c) : null, isOp = game === 'op', x = isOp ? opCardOf(c) : null;
-  const sub = game === 'mtg' ? [c.setcode, c.nummer].filter(Boolean).join(' ')
+  const yx = game === 'ygo' ? ygoCardOf(c) : null;
+  const sub = game === 'ygo' ? [c.nummer, yx ? ygoTypeLine(yx).split(' · ').slice(0, 2).join(' · ') : ''].filter(Boolean).join(' · ') : game === 'mtg' ? [c.setcode, c.nummer].filter(Boolean).join(' ')
     : game === 'pkmn' ? [c.setcode || c.edition, c.nummer].filter(Boolean).join(' ')
     : [opBase(c), x ? (x.cost != null ? 'Kosten ' + x.cost : '') : '', x ? [...x.col].map(k2 => OPC[k2]).join('/') : ''].filter(Boolean).join(' · ');
   return `<div class="card" data-k="${esc(k)}"${side ? ' data-side="1"' : ''}><span class="nr">${esc(c.anzahl)}×</span>
     <span><button class="nm linkish" data-x="view">${cmd ? '★ ' : ''}${esc(c.name)}</button><br><span class="muted">${esc(sub)}</span> ${ownTag(k, c)}${dPrice() ? `<br><span class="price">${pr != null ? eur(pr) + (c.anzahl > 1 ? ' · zus. ' + eur(pr * c.anzahl) : '') : 'kein Preis'}</span>` : ''}</span>
-    <span class="step">${game === 'mtg' && d.format === 'commander' && !side ? `<button data-x="cmd" class="toDeck" aria-label="als Commander markieren" title="Commander">${cmd ? '★' : '☆'}</button>` : ''}${game === 'mtg' ? `<button data-x="side" class="toDeck" title="${side ? 'zurück ins Deck' : 'ins Sideboard'}" aria-label="${side ? 'zurück ins Deck' : 'ins Sideboard'}">${side ? '↑ Deck' : 'SB'}</button>` : ''}<button data-x="-1" aria-label="eine weniger">−</button><button data-x="1" aria-label="eine mehr">+</button></span></div>`;
+    <span class="step">${game === 'mtg' && d.format === 'commander' && !side ? `<button data-x="cmd" class="toDeck" aria-label="als Commander markieren" title="Commander">${cmd ? '★' : '☆'}</button>` : ''}${game === 'mtg' || game === 'ygo' ? `<button data-x="side" class="toDeck" title="${side ? 'zurück ins Deck' : game === 'ygo' ? 'ins Side-Deck' : 'ins Sideboard'}" aria-label="${side ? 'zurück ins Deck' : game === 'ygo' ? 'ins Side-Deck' : 'ins Sideboard'}">${side ? '↑ Deck' : game === 'ygo' ? 'Side' : 'SB'}</button>` : ''}<button data-x="-1" aria-label="eine weniger">−</button><button data-x="1" aria-label="eine mehr">+</button></span></div>`;
 }
 function deckOrder(d) {
   /* Reihenfolge wie in der Ansicht – auch für die Großansicht */
@@ -884,6 +1072,10 @@ function deckOrder(d) {
     groups.push({ gid, lab, items: s }); out.push(...s);
   }
   return { groups, flat: out };
+}
+function ygoCounts(d) {
+  let m = 0, x = 0; for (const c of Object.values(d.cards)) { if (ygoCardOf(c)?.extra) x += c.anzahl; else m += c.anzahl; }
+  return m + ' Main' + (x ? ' · ' + x + ' Extra' : '') + (sideN(d) ? ' · ' + sideN(d) + ' Side' : '');
 }
 function renderDecks() {
   const act = $('optDeck').value, q = ($('deckQ')?.value || '').trim().toLowerCase(), flt = $('deckF')?.value || '';
@@ -911,7 +1103,7 @@ function renderDecks() {
     };
     return `<details class="deck${d.id === act ? ' active' : ''}" data-d="${esc(d.id)}"${isOpen ? ' open' : ''}>
       <summary><span class="dname">${esc(d.name)}${d.id === act ? '<span class="tag">wird befüllt</span>' : ''}${issues.length ? '<span class="tag warn">' + issues.length + ' Hinweis' + (issues.length > 1 ? 'e' : '') + '</span>' : ''}</span>
-        <small>${n} Karten${sn ? ' + ' + sn + ' Sideboard' : ''}${d.format ? ' · ' + esc((FORMATS_G[game][d.format] || '').split(' (')[0]) : ''}${idn ? ' · ' + [...idn].map(x => `<span class="sym s${x}">${x}</span>`).join('') : ''}${L ? ' · ' + esc(L.en || L.jp) + ' ' + [...L.col].map(k => `<span class="opc o${k}" title="${OPC[k]}"></span>`).join('') : ''}${dPrice() && priced ? ' · ' + eur(dv) : ''}</small></summary>
+        <small>${game === 'ygo' ? ygoCounts(d) : n + ' Karten' + (sn ? ' + ' + sn + ' Sideboard' : '')}${d.format ? ' · ' + esc((FORMATS_G[game][d.format] || '').split(' (')[0]) : ''}${idn ? ' · ' + [...idn].map(x => `<span class="sym s${x}">${x}</span>`).join('') : ''}${L ? ' · ' + esc(L.en || L.jp) + ' ' + [...L.col].map(k => `<span class="opc o${k}" title="${OPC[k]}"></span>`).join('') : ''}${dPrice() && priced ? ' · ' + eur(dv) : ''}</small></summary>
       <label class="deckpick">Format / Regeln<select data-fmt="1">${Object.entries(FORMATS_G[game]).map(([k, v]) => `<option value="${k}"${(d.format || '') === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
       ${issues.length ? `<ul class="issues">${issues.slice(0, 12).map(t => `<li>${esc(t)}</li>`).join('')}${issues.length > 12 ? `<li>… und ${issues.length - 12} weitere</li>` : ''}</ul>` : ''}
       ${dPrice() ? `<div class="dval"><b>Deckwert:</b> ${priced ? eur(dv) : '–'} <span class="muted">(${priced} von ${ent.length} Karten mit Preis${missV ? ' · fehlende Karten: ' + eur(missV) : ''})</span>${game !== 'op' && priced < ent.length ? ' <button data-x="prices" class="toDeck">Fehlende Preise laden</button>' : ''}${game === 'op' ? '<br><span class="muted">Für One Piece gibt es noch keine Preisquelle – Preise kommen nur aus der Sammlung.</span>' : ''}</div>` : ''}
@@ -1046,30 +1238,32 @@ function fillBDeck() {
 const BNOTE = {
   mtg: 'Karten nach Stichworten, Typ, Manawert, Farben und Editionen suchen und in ein Deck legen. Karten, die du nicht besitzt, werden im Deck als „fehlt“ markiert.',
   pkmn: 'Pokémon-, Trainer- und Energiekarten nach Typ, Stufe, Format und Editionen suchen und in ein Deck legen.',
-  op: 'One-Piece-Karten nach Farbe, Kosten, Konter, Merkmal und Editionen suchen. Mit „passt zum Leader“ siehst du nur Karten, die ins gewählte Deck dürfen.'
+  op: 'One-Piece-Karten nach Farbe, Kosten, Konter, Merkmal und Editionen suchen. Mit „passt zum Leader“ siehst du nur Karten, die ins gewählte Deck dürfen.',
+  ygo: 'Yu-Gi-Oh!-Karten nach Art, Attribut, Typ, Stufe, Format und Editionen suchen. Mit „passt zum Format des Decks“ siehst du nur Karten, die (noch) ins gewählte Deck dürfen.'
 };
 async function openBuilder() {
-  for (const [g, id] of [['mtg', 'bForm'], ['pkmn', 'bFormP'], ['op', 'bFormO']]) $(id).hidden = g !== game;
+  for (const [g, id] of [['mtg', 'bForm'], ['pkmn', 'bFormP'], ['op', 'bFormO'], ['ygo', 'bFormY']]) $(id).hidden = g !== game;
   $('bShared').hidden = false; $('bList').hidden = false;
   $('bNote').textContent = BNOTE[game];
   fillBDeck();
   if (bSetsGame !== game) { bSets.clear(); bSetsGame = game; $('bSetQ').value = ''; }
+  if (!textReady()) $('bList').innerHTML = '';
   try { await loadText(game); if (!$('bSets').dataset.g || $('bSets').dataset.g !== game) fillBSets(); runBuild(); }
   catch { $('bCount').textContent = 'Kartentexte konnten nicht geladen werden (Internet beim ersten Mal nötig).'; }
 }
 const selC = () => [...document.querySelectorAll('#bColors [aria-pressed=true]')].map(b => b.dataset.c);
 const selM = () => [...document.querySelectorAll('#bCmc [aria-pressed=true]')].map(b => +b.dataset.v);
 const selP = id => [...document.querySelectorAll('#' + id + ' [aria-pressed=true]')].map(b => b.dataset.v);
-for (const b of document.querySelectorAll('#bColors button, #bCmc button, #bpTypes button, #bpFmt button, #boColors button, #boCost button')) b.addEventListener('click', () => { b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'); bOpen = 20; runBuild(); });
+for (const b of document.querySelectorAll('#bColors button, #bCmc button, #bpTypes button, #bpFmt button, #boColors button, #boCost button, #byAttr button, #byLv button, #byFmt button')) b.addEventListener('click', () => { b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'); bOpen = 20; runBuild(); });
 let bt;
-for (const id of ['bName', 'bText', 'bSub', 'bpName', 'bpText', 'boName', 'boText', 'boType']) $(id).addEventListener('input', () => { clearTimeout(bt); bt = setTimeout(() => { bOpen = 20; runBuild(); }, 250); });
-for (const id of ['bType', 'bCMode', 'bSort', 'bOwned', 'bFit', 'bpCat', 'bpTT', 'bpStage', 'bpSort', 'bpOne', 'boCat', 'boCtr', 'boSort', 'boFit', 'boTrig']) $(id).addEventListener('change', () => { bOpen = 20; runBuild(); });
+for (const id of ['bName', 'bText', 'bSub', 'bpName', 'bpText', 'boName', 'boText', 'boType', 'byName', 'byText', 'byArch']) $(id).addEventListener('input', () => { clearTimeout(bt); bt = setTimeout(() => { bOpen = 20; runBuild(); }, 250); });
+for (const id of ['bType', 'bCMode', 'bSort', 'bOwned', 'bFit', 'bpCat', 'bpTT', 'bpStage', 'bpSort', 'bpOne', 'boCat', 'boCtr', 'boSort', 'boFit', 'boTrig', 'byKind', 'byFrame', 'bySub', 'byRace', 'bySort', 'byFit']) $(id).addEventListener('change', () => { bOpen = 20; runBuild(); });
 $('bReset2').addEventListener('click', () => $('bReset').click());
 $('bReset').addEventListener('click', () => {
   $('zoom').hidden = true; document.body.style.overflow = '';
-  for (const id of ['bName', 'bText', 'bSub', 'bpName', 'bpText', 'boName', 'boText', 'boType', 'bSetQ']) $(id).value = '';
-  for (const id of ['bType', 'bpCat', 'bpTT', 'bpStage', 'boCat', 'boCtr']) $(id).value = '';
-  for (const b of document.querySelectorAll('#bFmts button, #bColors button, #bCmc button, #bpTypes button, #bpFmt button, #boColors button, #boCost button')) b.setAttribute('aria-pressed', 'false');
+  for (const id of ['bName', 'bText', 'bSub', 'bpName', 'bpText', 'boName', 'boText', 'boType', 'bSetQ', 'byName', 'byText', 'byArch']) $(id).value = '';
+  for (const id of ['bType', 'bpCat', 'bpTT', 'bpStage', 'boCat', 'boCtr', 'byKind', 'byFrame', 'bySub', 'byRace']) $(id).value = '';
+  for (const b of document.querySelectorAll('#bFmts button, #bColors button, #bCmc button, #bpTypes button, #bpFmt button, #boColors button, #boCost button, #byAttr button, #byLv button, #byFmt button')) b.setAttribute('aria-pressed', 'false');
   $('bOwned').checked = false; $('bCMode').value = 'any'; $('boTrig').checked = false;
   bSets.clear(); if (textReady()) fillBSets();
   bOpen = 20; runBuild();
@@ -1118,6 +1312,13 @@ function bView(x) {
     const sub = o.cat === 'P' ? ['Pokémon', PSTAGE[o.stage] || o.stage, o.sfx, o.hp ? o.hp + ' KP' : ''].filter(Boolean).join(' · ') : o.cat === 'T' ? 'Trainer · ' + (PTT[o.tt] || o.tt || '') : (o.et === 'Normal' ? 'Basis-Energie' : 'Spezial-Energie');
     return { key: 'p:' + x.set.id + ':' + x.id, nm, alt: nm !== x.en ? x.en : '', costH: ptypeHTML(o.types), sub: sub + ' · ' + (x.set.de || x.set.en) + ' ' + h.nummer + (o.reg ? ' · ' + o.reg : ''), text: pcostHTML(esc(de && o.xDe ? o.xDe : o.xEn)), textIsHTML: 1, img: pkImg(x, 'low'), imgBig: pkImg(x), own: x.en,
       entry: { name: nm, name_en: x.en, setcode: x.set.code || '', nummer: h.nummer, edition: x.set.de || x.set.en, uid: x.set.id + ':' + x.id } };
+  }
+  if (game === 'ygo') {
+    const de = langPref() !== 'Englisch', nm = (de && x.de) ? x.de : x.en, ps = DB.ygo.byCard.get(x.i) || [];
+    const lim = ['', ' · semi-limitiert', ' · limitiert', ' · verboten', ''][x.tcg] || '';
+    return { key: 'y:' + x.en, nm, alt: nm !== x.en ? x.en : '', costH: x.kind === 'M' ? `<span class="yat ya${x.attr}" title="${YATTR[x.attr] || ''}">${esc((YATTR[x.attr] || x.attr || '').slice(0, 3))}</span>` : `<span class="yat ya${x.kind}">${x.kind === 'S' ? 'Zau' : 'Fal'}</span>`,
+      sub: ygoTypeLine(x, true) + lim + (x.tcg === 4 ? ' · nicht im TCG' : ''), text: de && x.txDe ? x.txDe : x.txEn, img: ygoImg(x, true), imgBig: ygoImg(x), own: x.en,
+      entry: { name: nm, name_en: x.en, setcode: '', nummer: '', edition: '' } };
   }
   const jp = langPref() === 'Japanisch', nm = (jp && x.jp) ? x.jp : (x.en || x.jp);
   const sub = [OPCAT[x.cat], x.cost != null ? (x.cat === 'L' ? 'Leben ' : 'Kosten ') + x.cost : '', x.pow != null ? x.pow + ' Power' : '', x.ctr ? 'Konter +' + x.ctr : '', (jp ? x.tyJp : x.tyEn || x.tyJp).replace(/\|/g, ' / ')].filter(Boolean).join(' · ');
@@ -1184,6 +1385,29 @@ function runBuild() {
     const q = nameQ.join(''), rank = c => { if (!q) return 0; const a = norm(c.de || ''), b = norm(c.en); return a === q || b === q ? 0 : a.startsWith(q) || b.startsWith(q) ? 1 : 2; };
     res.sort((a, b) => rank(a) - rank(b) || (so === 'hp' ? (b.o.hp - a.o.hp) : so === 'new' ? (b.set.date || '').localeCompare(a.set.date || '') : 0) || nmOf(a).localeCompare(nmOf(b), 'de'));
     bRes = res;
+  } else if (game === 'ygo') {
+    const words = kwWords($('byText').value), nameQ = $('byName').value.trim().split(/\s+/).map(norm).filter(Boolean), arch = norm($('byArch').value || '');
+    const kind = $('byKind').value, frame = $('byFrame').value, sub = $('bySub').value, race = $('byRace').value, attrs = selP('byAttr'), lvs = selP('byLv').map(Number), fmts = selP('byFmt');
+    const own = owned ? new Set(C.map(c => c.name_en)) : null, fitD = $('byFit').checked && d && ['tcg', 'goat', 'edison'].includes(d.format) ? d : null;
+    bRes = DB.ygo.cards.filter(c => {
+      if (nameQ.length && !nameQ.every(w => c.nameHay.includes(w))) return false;
+      if (arch && !c.nameHay.includes(arch) && !(c.hay || '').includes($('byArch').value.trim().toLowerCase())) return false;
+      if (words.length && !words.every(w => c.hay.includes(w))) return false;
+      if (kind === 'X' ? !c.extra : kind === 'M' ? (c.kind !== 'M' || c.extra) : kind && c.kind !== kind) return false;
+      if (frame && !(frame === 'normal' ? /normal/.test(c.cls) && !/effect/.test(c.cls) : frame === 'effect' ? /effect/.test(c.cls) : frame === 'tuner' ? /tuner/.test(c.cls) : c.sub.split('|').includes(frame))) return false;
+      if (sub && !(c.kind !== 'M' && c.sub === sub)) return false;
+      if (race && c.race !== race) return false;
+      if (attrs.length && !attrs.includes(c.attr)) return false;
+      if (lvs.length && !lvs.some(v => v === 10 ? c.lvl >= 10 : c.lvl === v)) return false;
+      if (fmts.length && !fmts.some(f => (f === 'tcg' ? c.tcg : f === 'goat' ? c.goat : c.edi) < 3)) return false;
+      if (bSets.size && ![...bSets].some(s => c.sets.has(s))) return false;
+      if (own && !own.has(c.en)) return false;
+      if (fitD && ygoLimit(fitD, c) === 0) return false;
+      return true;
+    });
+    const so = $('bySort').value, de = langPref() !== 'Englisch', nmOf = c => (de && c.de) ? c.de : c.en;
+    const q = nameQ.join(''), rank = c => { if (!q) return 0; const a = norm(c.de || ''), b = norm(c.en); return a === q || b === q ? 0 : a.startsWith(q) || b.startsWith(q) ? 1 : 2; };
+    bRes.sort((a, b) => rank(a) - rank(b) || (so === 'lvl' ? (b.lvl - a.lvl) : so === 'atk' ? (b.atk - a.atk) : so === 'new' ? (b.first || '').localeCompare(a.first || '') : 0) || nmOf(a).localeCompare(nmOf(b), 'de'));
   } else {
     const words = kwWords($('boText').value), nameQ = $('boName').value.trim().split(/\s+/).map(norm).filter(Boolean), ty = $('boType').value.trim().toLowerCase();
     const cat = $('boCat').value, ctr = $('boCtr').value, cols = selP('boColors'), costs = selP('boCost').map(Number);
@@ -1307,7 +1531,7 @@ $('bDeck').addEventListener('change', runBuild);
 
 /* Sichern / Laden / Tabelle */
 $('btnExport').addEventListener('click', () => {
-  const data = { app: 'kartenscanner', version: 2, datum: new Date().toISOString(), pkmn: coll('pkmn'), mtg: coll('mtg'), op: coll('op'), decks: { pkmn: decks('pkmn'), mtg: decks('mtg'), op: decks('op') } };
+  const data = { app: 'kartenscanner', version: 2, datum: new Date().toISOString(), pkmn: coll('pkmn'), mtg: coll('mtg'), op: coll('op'), ygo: coll('ygo'), decks: { pkmn: decks('pkmn'), mtg: decks('mtg'), op: decks('op'), ygo: decks('ygo') } };
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
   a.download = 'kartensammlung-' + new Date().toLocaleDateString('sv') + '.json';
@@ -1318,8 +1542,8 @@ $('fileImport').addEventListener('change', async e => {
   const f = e.target.files[0]; if (!f) return;
   try {
     const d = JSON.parse(await f.text()); let n = 0;
-    for (const g of ['pkmn', 'mtg', 'op']) for (const [k, c] of Object.entries(d[g] || {})) { const C = coll(g); if (!C[k] || (C[k].anzahl || 0) < (c.anzahl || 0)) { C[k] = c; n++; } persist(g); }
-    for (const g of ['pkmn', 'mtg', 'op']) for (const dk of d.decks?.[g] || []) { if (!decks(g).some(x => x.id === dk.id)) { decks(g).push(dk); n++; } persistDecks(g); }
+    for (const g of ['pkmn', 'mtg', 'op', 'ygo']) for (const [k, c] of Object.entries(d[g] || {})) { const C = coll(g); if (!C[k] || (C[k].anzahl || 0) < (c.anzahl || 0)) { C[k] = c; n++; } persist(g); }
+    for (const g of ['pkmn', 'mtg', 'op', 'ygo']) for (const dk of d.decks?.[g] || []) { if (!decks(g).some(x => x.id === dk.id)) { decks(g).push(dk); n++; } persistDecks(g); }
     $('ioMsg').textContent = n + ' Einträge übernommen.'; fillDeckPick(); renderDecks(); renderColl();
   } catch { $('ioMsg').textContent = 'Die Datei konnte nicht gelesen werden.'; }
   e.target.value = '';
@@ -1494,7 +1718,7 @@ const fastOn = () => game === 'mtg' && $('optFast').checked;
 const activeZones = (g = game) => (g === 'mtg' && $('optFast').checked) ? GAMES.mtg.fastZones : GAMES[g].zones;
 function drawZones() {
   if (lock) { const z = LOCKZONE; $('zones').innerHTML = `<div class="zone big" style="left:${z[0] * 100}%;top:${z[1] * 100}%;width:${z[2] * 100}%;height:${z[3] * 100}%"><span>Schritt 2: Set-Kürzel + Nummer hier hinein</span></div>`; return; }
-  $('zones').innerHTML = activeZones().map((z, i) => `<div class="zone" id="z${i}" style="left:${z[0] * 100}%;top:${z[1] * 100}%;width:${z[2] * 100}%;height:${z[3] * 100}%"><span>${game === 'mtg' ? (z[4] === 'title' ? 'Name' : 'Set-Kürzel + Nummer') : game === 'op' ? 'Kartennummer' : ZLABEL[z[4]]}</span></div>`).join('');
+  $('zones').innerHTML = activeZones().map((z, i) => `<div class="zone" id="z${i}" style="left:${z[0] * 100}%;top:${z[1] * 100}%;width:${z[2] * 100}%;height:${z[3] * 100}%"><span${z[5] === '' ? ' hidden' : ''}>${z[5] || (game === 'mtg' ? (z[4] === 'title' ? 'Name' : 'Set-Kürzel + Nummer') : game === 'op' ? 'Kartennummer' : ZLABEL[z[4]])}</span></div>`).join('');
 }
 async function recognizeFrame() {
   const g = game, t0 = performance.now(), texts = { title: '', code: '' }, shots = [];
@@ -1502,7 +1726,7 @@ async function recognizeFrame() {
   for (const z of zones) {
     const w = await getOCR(z[4] === 'code' ? 'code' : g);
     await w.setParameters(z[4] === 'code'
-      ? { tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/•·- ', tessedit_pageseg_mode: cycle % 2 ? '6' : '11', user_defined_dpi: '300' }
+      ? { tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/•·- ', tessedit_pageseg_mode: g === 'ygo' ? (cycle % 2 ? '7' : '11') : cycle % 2 ? '6' : '11', user_defined_dpi: '300' }
       : { tessedit_char_whitelist: TEXT_CHARS, tessedit_pageseg_mode: z[3] > .15 ? '6' : '7', user_defined_dpi: '300' });
     const cv = await grab(z);
     const { data } = await w.recognize(cv);
@@ -1510,7 +1734,7 @@ async function recognizeFrame() {
     shots.push({ cv, label: ZLABEL[z[4]] + (cycle % 2 ? ' (Schwellwert)' : ''), text: data.text.trim(), conf: Math.round(data.confidence || 0) });
   }
   if (g !== game) return null;
-  const r = g === 'pkmn' ? pParse(texts.code) : g === 'op' ? oParse(texts.code) : mParse(texts.title, texts.code);
+  const r = g === 'pkmn' ? pParse(texts.code) : g === 'op' ? oParse(texts.code) : g === 'ygo' ? yParse(texts.code) : mParse(texts.title, texts.code);
   if (g === 'pkmn' && !r.lang && r.sure) r.lang = langFromTitle(texts.title, r.sure);
   r.shots = shots;
   r.dark = Math.min(...shots.map(x => x.cv.mean)) < 60;
@@ -1616,7 +1840,7 @@ function act(r, photo) {
     if ($('optSound').checked) try { navigator.vibrate?.(40); } catch {}
   } else {
     choosing = true;
-    showHits(r.list, game === 'mtg' ? 'Welche Edition? Das Set-Symbol steht rechts in der Kartenmitte.' : game === 'op' ? 'Diese Nummer gibt es normal und als Parallel-Karte (andere Grafik) – welche ist es?' : 'Mehrere Editionen haben diese Nummer – welche ist es?');
+    showHits(r.list, game === 'ygo' ? 'Diese Karte gibt es mehrfach (Seltenheit bzw. Ausgabe) – welche ist es?' : game === 'mtg' ? 'Welche Edition? Das Set-Symbol steht rechts in der Kartenmitte.' : game === 'op' ? 'Diese Nummer gibt es normal und als Parallel-Karte (andere Grafik) – welche ist es?' : 'Mehrere Editionen haben diese Nummer – welche ist es?');
     status('Bitte unten auswählen.');
     $('hits').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -1721,7 +1945,7 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '26 (21.12.2026)';
+const VERSION = '27 (24.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 /* Zurück-Wischen: erst Großansicht schließen, dann Reiter zurück, App erst beim zweiten Mal auf der Startseite verlassen */
 let backAt = 0;

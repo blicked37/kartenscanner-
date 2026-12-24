@@ -14,6 +14,7 @@
 :root{color-scheme:light dark;--bg:light-dark(#fbf8f3,#16130f);--ink:light-dark(#1c1712,#f3eee6);--soft:light-dark(#6a6157,#b0a698);--line:light-dark(#e7dfd3,#332c24);--field:light-dark(#f2ece2,#221d17);--main:#4b3bff;--band:#2b2118;--gold:#d9a441;--ok:#1f8a4c;--hot:#d6402f}
 body[data-game=mtg]{--main:#b3361f}
 body[data-game=op]{--main:#1f5fa8}
+body[data-game=ygo]{--main:#8a5a12}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip;padding-bottom:env(safe-area-inset-bottom)}
@@ -32,7 +33,7 @@ header{background:var(--band);color:#f3eee6;padding:calc(12px + env(safe-area-in
 header .wrap{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 header h1{font-size:22px;font-weight:800}
 .tabs{display:flex;gap:6px;background:rgba(255,255,255,.08);border-radius:14px;padding:4px}
-.tabs button{background:none;color:#f3eee6;min-height:40px}
+.tabs button{background:none;color:#f3eee6;min-height:40px;flex:1 1 0;white-space:nowrap;padding-left:6px;padding-right:6px;font-size:clamp(12px,3.6vw,16px)}
 .tabs button[aria-pressed=true]{background:var(--main);color:#fff}
 
 .cam{position:relative;background:#000;border-radius:0 0 18px 18px;overflow:hidden;aspect-ratio:3/4;max-height:72vh;margin:0 auto;width:100%;max-width:560px}
@@ -219,6 +220,10 @@ body.deckon .deckbar{outline:2px solid var(--main)}
 .tG{background:#3f9d3a}.tR{background:#e2502c}.tW{background:#2f86d6}.tL{background:#e8b90f;color:#222}.tP{background:#8e4fb4}.tF{background:#b8642c}.tD{background:#3b3b52}.tM{background:#8a95a3}.tN{background:#b38b16}.tC{background:#b9b4a7;color:#222}.tY{background:#e47fb4}
 .opc{display:inline-block;width:14px;height:14px;border-radius:50%;vertical-align:middle;margin:0 1px;border:1px solid rgba(0,0,0,.25)}
 .opc.big{width:40px;height:40px;min-height:40px;padding:0;border:2px solid transparent}.opc.big[aria-pressed=true]{border-color:var(--ink);box-shadow:0 0 0 2px var(--main)}
+.yat{display:inline-block;min-width:34px;padding:1px 5px;border-radius:9px;font-size:11px;font-weight:700;color:#fff;text-align:center;vertical-align:middle}
+.yat.big{min-width:56px;min-height:40px;font-size:13px;border:2px solid transparent}.yat.big[aria-pressed=true]{border-color:var(--ink);box-shadow:0 0 0 2px var(--main)}
+.yaDARK{background:#4b2a6b}.yaLIGHT{background:#c9a227;color:#222}.yaEARTH{background:#7a5a33}.yaWATER{background:#1f6fc4}.yaFIRE{background:#d6322e}.yaWIND{background:#16935b}.yaDIVINE{background:#b08d2a}.yaS{background:#13836f}.yaT{background:#a3326b}
+.sbar i.yaDARK,.sbar i.yaLIGHT,.sbar i.yaEARTH,.sbar i.yaWATER,.sbar i.yaFIRE,.sbar i.yaWIND,.sbar i.yaDIVINE{display:block}
 .oR{background:#d6322e}.oG{background:#16935b}.oU{background:#1f6fc4}.oP{background:#7b3fa8}.oK{background:#222}.oY{background:#e9c41a}
 .sbar i.tG,.sbar i.tR,.sbar i.tW,.sbar i.tL,.sbar i.tP,.sbar i.tF,.sbar i.tD,.sbar i.tM,.sbar i.tN,.sbar i.tC,.sbar i.tY{border-radius:4px}
 .zs .noimg{width:min(70vw,300px);aspect-ratio:488/680;display:grid;place-items:center;border-radius:14px;background:#222;color:#aaa}
@@ -232,6 +237,7 @@ body.deckon .deckbar{outline:2px solid var(--main)}
       <button data-game="pkmn" aria-pressed="true">Pokémon</button>
       <button data-game="mtg" aria-pressed="false">Magic</button>
       <button data-game="op" aria-pressed="false">One Piece</button>
+      <button data-game="ygo" aria-pressed="false">Yu-Gi-Oh!</button>
     </div>
   </div>
 </header>
@@ -338,7 +344,7 @@ body.deckon .deckbar{outline:2px solid var(--main)}
   </section>
 
 
-  <footer class="muted">Kartendaten: TCGdex (Pokémon), MTGJSON (Magic), punk-records/offizielle Kartenliste (One Piece), Bilder: Scryfall, TCGdex, Limitless; Magic-Preise: Scryfall. Inoffizielle Sammler-App, nicht verbunden mit Nintendo, The Pokémon Company, Wizards of the Coast oder Bandai. Funktioniert nach dem ersten Laden auch offline. <span id="ver"></span></footer>
+  <footer class="muted">Kartendaten: TCGdex (Pokémon), MTGJSON (Magic), punk-records/offizielle Kartenliste (One Piece), YGOJSON/Yugipedia (Yu-Gi-Oh!), Bilder: Scryfall, TCGdex, Limitless, YGOPRODeck; Preise: Scryfall (Magic), TCGdex (Pokémon), YGOPRODeck (Yu-Gi-Oh!). Inoffizielle Sammler-App, nicht verbunden mit Nintendo, The Pokémon Company, Wizards of the Coast, Bandai oder Konami. Funktioniert nach dem ersten Laden auch offline. <span id="ver"></span></footer>
 </div>
 </div>
 
@@ -431,6 +437,28 @@ body.deckon .deckbar{outline:2px solid var(--main)}
       <label class="check"><input type="checkbox" id="boFit" checked> Nur Karten, die zum Leader des gewählten Decks passen</label>
       </details>
     </div>
+    <div id="bFormY" hidden>
+      <input id="byName" type="search" placeholder="Kartenname (deutsch oder englisch), z. B. Dunkler Magier" aria-label="Kartenname">
+      <input id="byText" type="search" placeholder="Stichworte, z. B. Friedhof; Spezialbeschwörung oder &quot;ziehe 2 Karten&quot;" aria-label="Stichwort im Kartentext" style="margin-top:8px">
+      <p class="muted" style="font-size:12px;margin:4px 2px 0">Mehrere Stichworte mit <b>;</b> trennen – alle müssen vorkommen. In <b>"Anführungszeichen"</b> muss die Wortfolge genau so im Text stehen.</p>
+      <details class="filters" open><summary>Filter: Art, Attribut, Typ, Stufe, Format</summary>
+      <div class="opts">
+        <label>Kartenart<select id="byKind"><option value="">alle</option><option value="M">Monster (Main-Deck)</option><option value="X">Extra-Deck-Monster</option><option value="S">Zauber</option><option value="T">Fallen</option></select></label>
+        <label>Monster-Art<select id="byFrame"><option value="">alle</option><option value="normal">Normal</option><option value="effect">Effekt</option><option value="tuner">Empfänger</option><option value="ritual">Ritual</option><option value="pendulum">Pendel</option><option value="fusion">Fusion</option><option value="synchro">Synchro</option><option value="xyz">Xyz</option><option value="link">Link</option></select></label>
+        <label>Zauber/Falle<select id="bySub"><option value="">alle</option><option value="normal">Normal</option><option value="quickplay">Schnellzauber</option><option value="continuous">Permanent</option><option value="equip">Ausrüstung</option><option value="field">Spielfeld</option><option value="ritual">Ritual</option><option value="counter">Konter (Falle)</option></select></label>
+        <label>Monstertyp<select id="byRace"><option value="">alle</option><option value="aqua">Aqua</option><option value="cyberse">Cyberse</option><option value="dinosaur">Dinosaurier</option><option value="thunder">Donner</option><option value="dragon">Drache</option><option value="fairy">Fee</option><option value="rock">Fels</option><option value="fish">Fisch</option><option value="winged beast">Geflügeltes Ungeheuer</option><option value="divine-beast">Göttliches Ungeheuer</option><option value="spellcaster">Hexer</option><option value="illusion">Illusion</option><option value="insect">Insekt</option><option value="warrior">Krieger</option><option value="machine">Maschine</option><option value="plant">Pflanze</option><option value="psychic">Psi</option><option value="pyro">Pyro</option><option value="reptile">Reptil</option><option value="sea serpent">Seeschlange</option><option value="beast">Ungeheuer</option><option value="beast-warrior">Ungeheuer-Krieger</option><option value="fiend">Unterweltler</option><option value="wyrm">Wyrm</option><option value="zombie">Zombie</option></select></label>
+        <label>Archetyp / Namensteil<input id="byArch" placeholder="z. B. Blauäugig, HERO, Salamangreat"></label>
+        <label>Sortierung<select id="bySort"><option value="name">nach Name</option><option value="lvl">nach Stufe</option><option value="atk">nach ATK</option><option value="new">neueste zuerst</option></select></label>
+      </div>
+      <div class="flabel">Attribut</div>
+      <div class="colors" id="byAttr"><button data-v="DARK" class="yat big yaDARK" aria-pressed="false">Finsternis</button><button data-v="LIGHT" class="yat big yaLIGHT" aria-pressed="false">Licht</button><button data-v="EARTH" class="yat big yaEARTH" aria-pressed="false">Erde</button><button data-v="WATER" class="yat big yaWATER" aria-pressed="false">Wasser</button><button data-v="FIRE" class="yat big yaFIRE" aria-pressed="false">Feuer</button><button data-v="WIND" class="yat big yaWIND" aria-pressed="false">Wind</button><button data-v="DIVINE" class="yat big yaDIVINE" aria-pressed="false">Göttlich</button></div>
+      <div class="flabel">Stufe / Rang / Link</div>
+      <div class="cmc" id="byLv"><button data-v="1" aria-pressed="false">1</button><button data-v="2" aria-pressed="false">2</button><button data-v="3" aria-pressed="false">3</button><button data-v="4" aria-pressed="false">4</button><button data-v="5" aria-pressed="false">5</button><button data-v="6" aria-pressed="false">6</button><button data-v="7" aria-pressed="false">7</button><button data-v="8" aria-pressed="false">8</button><button data-v="9" aria-pressed="false">9</button><button data-v="10" aria-pressed="false">10+</button></div>
+      <div class="flabel">Format (erlaubt in mindestens einem)</div>
+      <div class="cmc" id="byFmt"><button data-v="tcg" aria-pressed="false">TCG</button><button data-v="goat" aria-pressed="false">Goat</button><button data-v="edison" aria-pressed="false">Edison</button></div>
+      <label class="check"><input type="checkbox" id="byFit" checked> Nur Karten, die zum Format des gewählten Decks passen (Verbotene ausblenden)</label>
+      </details>
+    </div>
     <div id="bShared">
       <details class="filters" open><summary>Editionen</summary>
       <div class="flabel">Karte in mindestens einer der gewählten Editionen</div>
@@ -462,6 +490,6 @@ body.deckon .deckbar{outline:2px solid var(--main)}
 </nav>
 
 <script src="tess/tesseract.min.js"></script>
-<script src="app.js?v=26"></script>
+<script src="app.js?v=27"></script>
 </body>
 </html>
