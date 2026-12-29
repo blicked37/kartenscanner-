@@ -352,7 +352,35 @@ function decks(g = game) {
   if (!DECKS[g]) { try { DECKS[g] = JSON.parse(localStorage.getItem('kb_decks_' + g) || '[]'); } catch { DECKS[g] = []; } }
   return DECKS[g];
 }
-function persistDecks(g = game) { try { localStorage.setItem('kb_decks_' + g, JSON.stringify(decks(g))); } catch { msg('Speichern auf dem Gerät ging nicht.', true); } }
+function persistDecks(g = game) { if (g === 'mtg') tokSyncAll(); try { localStorage.setItem('kb_decks_' + g, JSON.stringify(decks(g))); } catch { msg('Speichern auf dem Gerät ging nicht.', true); } }
+/* ---------- Magic-Token: eigene Gruppe je Deck, zählt nicht mit; wird aus den Karten automatisch ergänzt ---------- */
+let TOK = null, tokLoading = null;
+function loadTok() {
+  if (TOK) return Promise.resolve(TOK);
+  return tokLoading ||= fetch('data/magic_tokens.json?v=1').then(r => r.json()).then(j => { TOK = j; return j; }).catch(() => { tokLoading = null; return null; });
+}
+const tokKey = t => [t[0], t[3], t[4], t[1]].join('|');
+function tokSync(d) {
+  if (!TOK) return false;
+  const need = new Map();
+  for (const [, c] of allEntries(d)) {
+    const nm = String(c.name_en || c.name || '').split(' // ')[0];
+    for (const i of TOK.c[nm] || []) { const t = TOK.t[i], k = tokKey(t); if (!need.has(k)) need.set(k, { t, src: new Set() }); need.get(k).src.add(c.name || nm); }
+  }
+  d.tok ||= {}; const off = new Set(d.tokOff || []); let ch = false;
+  for (const [k, { t, src }] of need) {
+    const e = d.tok[k];
+    if (e) { const s2 = [...src].sort(); if (e.auto && String(e.src) !== String(s2)) { e.src = s2; ch = true; } continue; }
+    if (off.has(k)) continue;
+    d.tok[k] = { name: t[0], typ: t[1], txt: t[2], pt: t[3], col: t[4], sid: t[5], set: t[6], anzahl: 1, auto: true, src: [...src].sort() }; ch = true;
+  }
+  for (const [k, e] of Object.entries(d.tok)) if (e.auto && !need.has(k)) { delete d.tok[k]; ch = true; }
+  if (d.tokOff) d.tokOff = d.tokOff.filter(k => need.has(k)); // Ausgeblendete vergessen, wenn die Karte weg ist
+  return ch;
+}
+function tokSyncAll() { if (!TOK) return false; let ch = false; for (const d of decks('mtg')) ch = tokSync(d) || ch; return ch; }
+const tokN = d => Object.values(d.tok || {}).reduce((s, t) => s + t.anzahl, 0);
+const tokTyp = t => String(t).replace(/^Token Artifact Creature/, 'Artefaktkreatur-Token').replace(/^Token Enchantment Creature/, 'Verzauberungskreatur-Token').replace(/^Token Legendary Creature/, 'Legendärer Kreatur-Token').replace(/^Token Creature/, 'Kreatur-Token').replace(/^Token Artifact/, 'Artefakt-Token').replace(/^Token Enchantment/, 'Verzauberungs-Token').replace(/^Token Legendary Artifact/, 'Legendärer Artefakt-Token').replace(/^Token/, 'Token').replace(/^Emblem/, 'Emblem');
 const activeDeck = () => decks().find(d => d.id === $('optDeck').value) || null;
 function deckAdd(d, k, c, n = 1) {
   const e = d.cards[k] || { anzahl: 0, name: c.name, name_en: c.name_en, setcode: c.setcode, nummer: c.nummer, edition: c.edition, ...(c.uid ? { uid: c.uid } : {}), ...(c.sprache ? { sprache: c.sprache } : {}) };
@@ -1125,6 +1153,7 @@ function deckText(d) {
   }
   const side = Object.values(d.side || {});
   if (side.length) { out.push((game === 'ygo' ? 'Side-Deck: ' : 'Sideboard: ') + sideN(d)); out.push(...side.map(c => line(c, c.anzahl))); }
+  if (game === 'mtg' && tokN(d)) { out.push('', 'Token: ' + tokN(d)); out.push(...Object.values(d.tok).sort((a, b) => a.name.localeCompare(b.name)).map(t => `${t.anzahl} ${t.name}${t.pt ? ' ' + t.pt : ''} (Token)`)); }
   return out.join('\n').trim();
 }
 function cardRowHTML(d, k, c, side, cmd) {
@@ -1158,7 +1187,17 @@ function ygoCounts(d) {
   let m = 0, x = 0; for (const c of Object.values(d.cards)) { if (ygoCardOf(c)?.extra) x += c.anzahl; else m += c.anzahl; }
   return m + ' Main' + (x ? ' · ' + x + ' Extra' : '') + (sideN(d) ? ' · ' + sideN(d) + ' Side' : '');
 }
+function tokHTML(d) {
+  const ts = Object.entries(d.tok || {}).sort((a, b) => a[1].name.localeCompare(b[1].name)), key = d.id + ':tok';
+  if (!ts.length && !(d.tokOff || []).length) return '';
+  return `<details class="dgrp tok" data-g="${esc(key)}"${closedGrp.has(key) ? '' : ' open'}><summary>Token <b>${tokN(d)}</b> <span class="muted" style="font-weight:400">· zählen nicht zum Deck</span></summary>
+    ${ts.map(([k, t]) => `<div class="card tokrow" data-t="${esc(k)}"><span class="nr">${t.anzahl}×</span>
+      <span class="tokline">${t.sid ? `<a href="${sfImg(t.sid, 'large')}" target="_blank" rel="noreferrer"><img class="tokimg" loading="lazy" alt="" src="${sfImg(t.sid, 'small')}"></a>` : ''}<span><a class="nm linkish" href="${t.sid ? sfImg(t.sid, 'large') : '#'}" target="_blank" rel="noreferrer">${esc(t.name)}${t.pt ? ' ' + esc(t.pt) : ''}</a><br><span class="muted">${esc(tokTyp(t.typ))}${t.txt ? ' · ' + esc(t.txt.length > 70 ? t.txt.slice(0, 68) + '…' : t.txt) : ''}</span>${t.src?.length ? `<br><span class="muted">von ${esc(t.src.slice(0, 3).join(', '))}${t.src.length > 3 ? ' +' + (t.src.length - 3) : ''}</span>` : ''}</span></span>
+      <span class="step"><button data-x="t-1" aria-label="einen Token weniger">−</button><button data-x="t1" aria-label="einen Token mehr">+</button></span></div>`).join('')}
+    ${(d.tokOff || []).length ? `<div class="row"><button class="toDeck" data-x="tokreset">${d.tokOff.length} entfernte${d.tokOff.length > 1 ? '' : 'n'} Token wieder anzeigen</button></div>` : ''}</details>`;
+}
 function renderDecks() {
+  if (game === 'mtg' && !TOK) loadTok().then(j => { if (j && tokSyncAll()) persistDecks('mtg'); if (j && game === 'mtg') renderDecks(); });
   const act = $('optDeck').value, q = ($('deckQ')?.value || '').trim().toLowerCase(), flt = $('deckF')?.value || '';
   if (!textReady() && decks().length) loadText(game).then(() => { renderDecks(); }).catch(() => {});
   const list = decks().filter(d => {
@@ -1192,7 +1231,7 @@ function renderDecks() {
         <div class="row" style="margin-top:6px"><button class="toDeck" data-x="stall">alle Bereiche auf</button><button class="toDeck" data-x="stnone">alle zu</button></div>
         <div class="stats2">${st.map(b => `<details class="sblk${b.wide ? ' wide' : ''}" data-b="${esc(d.id + ':' + b.id)}"${closedBlk.has(d.id + ':' + b.id) ? '' : ' open'}><summary><h4>${b.t}</h4></summary>${b.h}</details>`).join('')}</div></details>` : ''}
       <h4 style="margin-top:14px">Karten <span class="muted" style="font-weight:400">· Name antippen = Kartenbild</span></h4>
-      ${groups.map(grpHTML).join('') || '<p class="muted">Noch leer. Im Deckbau Karten suchen oder beim Scannen dieses Deck wählen.</p>'}
+      ${groups.map(grpHTML).join('') || '<p class="muted">Noch leer. Im Deckbau Karten suchen oder beim Scannen dieses Deck wählen.</p>'}${game === 'mtg' ? tokHTML(d) : ''}
       <div class="row">${d.id === act ? '' : '<button data-x="use">Dieses Deck befüllen</button>'}<button data-x="copy">Deckliste kopieren</button><button data-x="miss">Fehlende kopieren</button><button data-x="ren">Umbenennen</button><button class="del" data-x="del">Deck löschen</button></div>
     </details>`;
   }).join('') || `<p class="muted">${decks().length ? 'Kein Deck passt zur Suche.' : 'Noch keine Decks.'}</p>`;
@@ -1218,6 +1257,14 @@ $('decks').addEventListener('click', async e => {
   const box = b.closest('.deck'), d = decks().find(x => x.id === box.dataset.d); if (!d) return;
   const x = b.dataset.x, row = b.closest('.card');
   if (x === 'stall' || x === 'stnone') { e.preventDefault(); for (const s of box.querySelectorAll('details.sblk')) s.open = x === 'stall'; return; }
+  if (x === 'tokreset') { d.tokOff = []; persistDecks(); renderDecks(); return; }
+  const trow = b.closest('.tokrow');
+  if (trow) {
+    const k = trow.dataset.t, t = d.tok?.[k]; if (!t) return;
+    if (x === 't1') t.anzahl++;
+    else if (x === 't-1') { if (--t.anzahl < 1) { delete d.tok[k]; (d.tokOff ||= []).push(k); } }
+    persistDecks(); renderDecks(); return;
+  }
   if (row) {
     const k = row.dataset.k, side = !!row.dataset.side, box2 = side ? (d.side = d.side || {}) : d.cards, c = box2[k]; if (!c) return;
     if (x === 'view') { const { flat } = deckOrder(d); openZoomDeck(d, Math.max(0, flat.findIndex(it => it.k === k && !!it.side === side))); return; }
@@ -2180,7 +2227,7 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '30 (24.12.2026)';
+const VERSION = '31 (29.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 /* Zurück-Wischen: erst Großansicht schließen, dann Reiter zurück, App erst beim zweiten Mal auf der Startseite verlassen */
 let backAt = 0;
