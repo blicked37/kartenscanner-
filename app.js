@@ -1982,14 +1982,14 @@ function yPwFuzzy(text) {
   const D = DB.ygo, runs = (yFix(String(text).toUpperCase().replace(/\s/g, '')).match(/\d{7,9}/g) || []);
   if (!yPwList || yPwSize !== D.byPw.size) { yPwList = [...D.byPw.keys()].map(k => String(k).padStart(8, '0')); yPwSize = D.byPw.size; }
   for (const r of runs) {
-    for (const s8 of r.length === 9 ? [r.slice(0, 8), r.slice(1)] : r.length === 8 ? [r] : []) { if (D.byPw.has(+s8)) return D.byPw.get(+s8).i; }
+    for (const s8 of r.length === 9 ? [r.slice(0, 8), r.slice(1)] : r.length === 8 ? [r] : []) { if (D.byPw.has(+s8)) return { i: D.byPw.get(+s8).i, exact: true }; }
     const hit = new Set();
     for (const pw of yPwList) {
       if (r.length === 7) { if (pw.includes(r)) hit.add(pw); }
       else { const s8 = r.slice(0, 8); let d = 0; for (let k = 0; k < 8 && d < 2; k++) if (pw[k] !== s8[k]) d++; if (d < 2) hit.add(pw); }
       if (hit.size > 1) break;
     }
-    if (hit.size === 1) return D.byPw.get(+[...hit][0]).i;
+    if (hit.size === 1) return { i: D.byPw.get(+[...hit][0]).i, exact: r.length === 7 }; // 7 zusammenhängende Ziffern, die nur in einen Passcode passen, sind fast sicher
   }
   return null;
 }
@@ -2011,7 +2011,7 @@ function yLoose(t) {
 async function ygoFrame() {
   const D = DB.ygo, t0 = performance.now(), shots = [], frameM = new Map(), readings = [];
   const glyph = cycle % 2 ? 56 : 44; // abwechselnd zwei Größen – so unterscheiden sich die Lesungen der Bilder
-  let mean = 255, pw = null, unknownSet = '';
+  let mean = 255, pw = null, pwExact = false, unknownSet = '';
   for (const z of activeZones('ygo')) {
     const src = await grab(z, spar() ? 1 : 2, true), W = src.width, H = src.height, Y = grayOf(src);
     let s = 0; for (let i = 0; i < Y.length; i += 7) s += Y[i]; mean = Math.min(mean, s / (Y.length / 7));
@@ -2027,18 +2027,19 @@ async function ygoFrame() {
       const { data } = await w.recognize(cv);
       const text = data.text.trim(); cv.mean = mean;
       shots.push({ cv, label: isPw ? 'Passcode' : 'Set-Nummer?', text, conf: Math.round(data.confidence || 0) });
-      if (isPw) { const c = yPwFuzzy(text); if (c != null) pw = c; continue; }
+      if (isPw) { const c = yPwFuzzy(text); if (c && (pw == null || c.exact)) { pw = c.i; pwExact = c.exact; } continue; }
       readings.push(text);
-      const sm = text.toUpperCase().replace(/\s/g, '').match(/([A-Z]{2,4}[0-9OS]{0,2})-(DE|EN)[0-9O]{3}/), lc = sm ? yLoose(sm[0]) : ''; // nur saubere Lesungen
+      const sm = text.toUpperCase().replace(/\s/g, '').match(/([A-Z]{1,4}[0-9OS]{0,2})-(DE|EN)[0-9O]{3}/), lc = sm ? yLoose(sm[0]) : ''; // nur saubere Lesungen
       if (lc && !yKnownPre(lc.split('-')[0])) { unknownSet = lc.split('-')[0]; continue; } // unbekanntes Set: nicht bei ähnlichen Sets raten
       for (const [code, d] of yFuzzy(text)) { const wgt = 1 - d / 2.4; if ((frameM.get(code) || 0) < wgt) frameM.set(code, wgt); }
     }
     if (!ls.length) { const cv = src; cv.mean = mean; shots.push({ cv, label: isPw ? 'Passcode' : 'Set-Nummer', text: '', conf: 0 }); }
   }
   cycle++;
-  if (pw != null) for (const [code, wgt] of frameM) { if ((D.byCode.get(code) || []).some(p => p.card.i === pw)) frameM.set(code, wgt + .4); else frameM.delete(code); } // Passcode erkannt: fremde Karten raus
+  // Passcode: nur ein exakter Treffer darf fremde Karten verdrängen; ein unscharfer hilft nur mit
+  if (pw != null) for (const [code, wgt] of frameM) { if ((D.byCode.get(code) || []).some(p => p.card.i === pw)) frameM.set(code, wgt + (pwExact ? .4 : .2)); else if (pwExact) frameM.delete(code); }
   // Passcode erkannt, aber keine passende Set-Nummer (z. B. neue Ausgabe einer alten Karte): die Karte selbst bekommt eine Stimme
-  if (pw != null && ![...frameM].some(([code, wgt]) => wgt >= .5 && (D.byCode.get(code) || []).some(p => p.card.i === pw))) frameM.set('pw:' + pw, .7);
+  if (pw != null && (pwExact || !frameM.size) && ![...frameM].some(([code, wgt]) => wgt >= .5 && (D.byCode.get(code) || []).some(p => p.card.i === pw))) frameM.set('pw:' + pw, pwExact ? .7 : .45);
   const loose = readings.map(yLoose).filter(Boolean);
   const r = { list: [], sure: null, lang: '', shots, dark: mean < 60, ms: performance.now() - t0, readings, seen: frameM.size > 0, unknownSet };
   const pick = code => {
@@ -2304,7 +2305,7 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '33 (31.12.2026)';
+const VERSION = '34 (31.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 /* Zurück-Wischen: erst Großansicht schließen, dann Reiter zurück, App erst beim zweiten Mal auf der Startseite verlassen */
 let backAt = 0;
