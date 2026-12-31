@@ -123,6 +123,8 @@ function hitFromO(p) { // One Piece
   return { uid: p.fid, de: '', en: p.card.en || p.card.jp, jp: p.card.jp, edition: p.set.en || p.set.jp, edition_en: p.set.en || p.set.jp, setcode: p.set.code, serie: '', nummer: p.base, seltenheit: (RAR[p.rar] || p.rar) + (alt ? ' · Parallel' : ''), year: '', date: '', vars: alt ? ['Parallel'] : ['Normal', 'Foil'], alt };
 }
 const RAR_Y = { C: 'Common', R: 'Rare', SR: 'Super Rare', UR: 'Ultra Rare', ScR: 'Secret Rare', UtR: 'Ultimate Rare', GR: 'Ghost Rare', GUR: 'Gold Rare', GScR: 'Gold Secret', PScR: 'Prismatic Secret', PlScR: 'Platinum Secret', StR: 'Starlight Rare', CR: "Collector's Rare", QCScR: 'Quarter Century Secret', SP: 'Short Print', SFR: 'Starfoil', MSR: 'Mosaic', SHR: 'Shatterfoil', CPR: 'Common Parallel', PGR: 'Premium Gold', PlR: 'Platinum Rare', EScR: 'Extra Secret', MLR: 'Millennium', '20ScR': '20th Secret', UPR: 'Ultra Parallel', SPR: 'Super Parallel', ScPR: 'Secret Parallel' };
+const YRANK = ['C', 'CPR', 'SP', 'R', 'SR', 'SPR', 'UR', 'UPR', 'ScR', 'ScPR', 'UtR', 'GUR', 'GR', 'PScR', 'PlR', 'PlScR', 'GScR', 'PGR', 'MSR', 'SFR', 'SHR', 'CR', 'StR', 'QCScR', 'EScR', '20ScR', 'MLR'];
+const yRank = r => { const i = YRANK.indexOf(r); return i < 0 ? 50 : i; };
 function hitFromY(p) { // Yu-Gi-Oh!
   return { uid: p.code + '|' + p.rar, de: p.card.de, en: p.card.en, edition: p.set.de || p.set.en, edition_en: p.set.en, setcode: p.code.split('-')[0], serie: '', nummer: p.code, seltenheit: RAR_Y[p.rar] || p.rar, year: (p.set.date || '').slice(0, 4), date: p.set.date || '', vars: GAMES.ygo.vars, plang: p.lang === 'D' ? 'Deutsch' : 'Englisch' };
 }
@@ -507,14 +509,18 @@ function hitHTML(h, i) {
     <span>${esc(show)}${other}<small>${esc([h.edition, h.year, h.seltenheit].filter(Boolean).join(' · '))}</small></span><span class="plus" aria-hidden="true">+</span></button>`;
 }
 let hitList = [], foundList = [];
+let swapHits = false;
 function showHits(list, note) {
+  if (!list.length) swapHits = false;
   hitList = list;
-  $('hits').innerHTML = (note ? `<div class="muted">${esc(note)}</div>` : '') + list.slice(0, 20).map(hitHTML).join('') + (list.length ? '<button id="btnNone">Keine davon – weiter scannen</button>' : '');
+  $('hits').innerHTML = (note ? `<div class="muted">${esc(note)}</div>` : '') + list.slice(0, 20).map(hitHTML).join('') + (list.length && !swapHits ? '<button id="btnNone">Keine davon – weiter scannen</button>' : '');
 }
 $('hits').addEventListener('click', e => {
   if (e.target.id === 'btnNone') { resetScan(); return; }
   const b = e.target.closest('[data-h]'); if (!b) return;
-  const h = hitList[+b.dataset.h]; addCard(h); addedUid = h?.uid || addedUid; resetScan(true); $('cam').scrollIntoView({ behavior: 'smooth' });
+  const h = hitList[+b.dataset.h];
+  if (swapHits) { swapHits = false; if (lastAdd) $('btnUndo').click(); addCard(h); addedUid = h?.uid || addedUid; showHits([]); return; } // Seltenheit tauschen, Scan läuft weiter
+  addCard(h); addedUid = h?.uid || addedUid; resetScan(true); $('cam').scrollIntoView({ behavior: 'smooth' });
 });
 $('found').addEventListener('click', e => { const b = e.target.closest('[data-h]'); if (b) addCard(foundList[+b.dataset.h]); });
 
@@ -1875,11 +1881,17 @@ function localMean(Y, W, H, r) {
 function findLines(Y, W, H) {
   const M = localMean(Y, W, H, Math.max(7, Math.round(H * .12))), out = [];
   for (const pol of [1, -1]) {
-    const L = new Int32Array(W * H), par = [0];
+    const L = new Int32Array(W * H), par = [0], B = new Uint8Array(W * H);
     const find = a => { while (par[a] !== a) { par[a] = par[par[a]]; a = par[a]; } return a; };
+    for (let p = 0; p < W * H; p++) B[p] = pol > 0 ? Y[p] < M[p] - 12 : Y[p] > M[p] + 12;
+    // lange Linien (Rahmen, Kante des Textkastens) entfernen – sonst kleben die Ziffern daran fest
+    const lh = Math.max(15, Math.round(H * .35)), lv = Math.max(15, Math.round(H * .5)), K = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) for (let x = 0; x <= W; x++) { if (x < W && B[y * W + x]) continue; let s0 = x - 1; while (s0 >= 0 && B[y * W + s0]) s0--; if (x - s0 - 1 >= lh) for (let q = s0 + 1; q < x; q++) K[y * W + q] = 1; }
+    for (let x = 0; x < W; x++) for (let y = 0; y <= H; y++) { if (y < H && B[y * W + x]) continue; let s0 = y - 1; while (s0 >= 0 && B[s0 * W + x]) s0--; if (y - s0 - 1 >= lv) for (let q = s0 + 1; q < y; q++) K[q * W + x] = 1; }
+    for (let p = 0; p < W * H; p++) if (K[p]) B[p] = 0;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const p = y * W + x;
-      if (!(pol > 0 ? Y[p] < M[p] - 12 : Y[p] > M[p] + 12)) continue;
+      if (!B[p]) continue;
       const nb = [x ? L[p - 1] : 0, y ? L[p - W] : 0, x && y ? L[p - W - 1] : 0, y && x < W - 1 ? L[p - W + 1] : 0];
       let m = 0; for (const v of nb) if (v) { const rv = find(v); if (!m || rv < m) m = rv; }
       if (!m) { m = par.length; par.push(m); } else for (const v of nb) if (v) { const rv = find(v); if (rv !== m) par[rv] = m; }
@@ -1892,7 +1904,7 @@ function findLines(Y, W, H) {
       if (x < o[0]) o[0] = x; if (y < o[1]) o[1] = y; if (x > o[2]) o[2] = x; if (y > o[3]) o[3] = y; o[4]++;
     }
     const comps = [];
-    for (const [x0, y0, x1, y1, a] of bb.values()) { const w = x1 - x0 + 1, h = y1 - y0 + 1; if (h > H * .05 && h < H * .4 && w < h * 1.4 && a > w * h * .12) comps.push([x0, y0, w, h]); }
+    for (const [x0, y0, x1, y1, a] of bb.values()) { const w = x1 - x0 + 1, h = y1 - y0 + 1; if (h > H * .05 && h < H * .4 && w < h * 4 && a > w * h * .12) comps.push([x0, y0, w, h]); } // auch zusammengewachsene Buchstaben
     comps.sort((a, b) => a[0] - b[0]);
     const used = new Uint8Array(comps.length);
     for (let i = 0; i < comps.length; i++) {
@@ -1903,7 +1915,8 @@ function findLines(Y, W, H) {
         if (gap > l[3] * 1.8) continue;
         if (Math.abs((l[1] + l[3] / 2) - (d[1] + d[3] / 2)) < l[3] * .35 && d[3] / l[3] > .65 && d[3] / l[3] < 1.5) { ch.push(d); used[j] = 1; }
       }
-      if (ch.length >= 5) out.push({ pol, n: ch.length, x0: Math.min(...ch.map(c => c[0])), y0: Math.min(...ch.map(c => c[1])), x1: Math.max(...ch.map(c => c[0] + c[2])), y1: Math.max(...ch.map(c => c[1] + c[3])) });
+      const est = ch.reduce((t, c) => t + Math.max(1, Math.round(c[2] / (c[3] * .7))), 0); // geschätzte Zeichenzahl
+      if (est >= 5) out.push({ pol, n: est, x0: Math.min(...ch.map(c => c[0])), y0: Math.min(...ch.map(c => c[1])), x1: Math.max(...ch.map(c => c[0] + c[2])), y1: Math.max(...ch.map(c => c[1] + c[3])) });
     }
   }
   return out;
@@ -1965,7 +1978,7 @@ async function ygoFrame() {
     const src = await grab(z, spar() ? 1 : 2, true), W = src.width, H = src.height, Y = grayOf(src);
     let s = 0; for (let i = 0; i < Y.length; i += 7) s += Y[i]; mean = Math.min(mean, s / (Y.length / 7));
     const isPw = z[4] === 'pw';
-    let ls = findLines(Y, W, H).filter(l => isPw ? l.x0 < W * .5 : true);
+    let ls = findLines(Y, W, H).filter(l => isPw ? l.x0 < W * .5 : l.n >= 6 && l.n <= 16);
     ls.forEach(l => { l.score = -Math.abs(l.n - (isPw ? 8 : 10)) * .5 + (isPw ? -l.x0 / W : l.x1 / W) * 3 + (l.y1 / H) * (isPw ? 1 : 0); });
     ls = ls.sort((a, b) => b.score - a.score).slice(0, isPw ? 1 : spar() ? 2 : 3);
     const w = await getOCR('code');
@@ -1984,7 +1997,13 @@ async function ygoFrame() {
   cycle++;
   if (pw != null) for (const [code, wgt] of frameM) if ((D.byCode.get(code) || []).some(p => p.card.i === pw)) frameM.set(code, wgt + .4);
   const r = { list: [], sure: null, lang: '', shots, dark: mean < 60, ms: performance.now() - t0, readings, seen: frameM.size > 0 };
-  const pick = code => { const ps = (D.byCode.get(code) || []).map(hitFromY); r.list = ps; r.sure = ps.length === 1 ? ps[0] : null; r.lang = /-(DE|G)/.test(code) ? 'Deutsch' : 'Englisch'; r.code = code; };
+  const pick = code => {
+    const raw = D.byCode.get(code) || [], seen = new Set();
+    const ps = raw.filter(p => !seen.has(p.rar) && seen.add(p.rar)).sort((a, b) => yRank(a.rar) - yRank(b.rar)).map(hitFromY); // doppelte Einträge weg, normale Seltenheit zuerst
+    r.list = ps; r.lang = /-(DE|G)/.test(code) ? 'Deutsch' : 'Englisch'; r.code = code;
+    // gleiche Karte in mehreren Seltenheiten: die normale eintragen, die anderen zum Tauschen anbieten
+    r.sure = ps.length && new Set(raw.map(p => p.card.i)).size === 1 ? ps[0] : null; r.alts = r.sure ? ps.slice(1) : [];
+  };
   if (still) { // Foto: nur dieses eine Bild
     const best = [...frameM].sort((a, b) => b[1] - a[1]);
     if (best.length && best[0][1] >= .5 && (!best[1] || best[0][1] - best[1][1] >= .2)) pick(best[0][0]);
@@ -2107,11 +2126,13 @@ async function loop() {
 /* was mit einem Ergebnis passiert (live nach zweimal gleich, beim Foto sofort) */
 function act(r, photo) {
   if (r.sure) {
-    if (r.sure.uid === addedUid && !photo) { status('Schon eingetragen – nächste Karte.'); return; }
+    if ((r.sure.uid === addedUid || (game === 'ygo' && addedUid && addedUid.split('|')[0] === r.sure.uid.split('|')[0])) && !photo) { status('Schon eingetragen – nächste Karte.'); return; } // bei Yu-Gi-Oh! zählt die Set-Nummer, egal welche Seltenheit
     if ($('optAuto').checked) {
       addCard(r.sure); addedUid = r.sure.uid; flash();
       status('Eingetragen! Nächste Karte – oder dieselbe kurz rausnehmen, um sie nochmal zu zählen.');
-    } else { choosing = true; showHits([r.sure], 'Erkannt – antippen zum Eintragen.'); }
+      swapHits = !!r.alts?.length;
+      showHits(r.alts || [], r.alts?.length ? 'Eingetragen als ' + r.sure.seltenheit + '. Ist es eine andere Seltenheit? Antippen tauscht sie aus:' : '');
+    } else { choosing = true; showHits([r.sure, ...(r.alts || [])], 'Erkannt – antippen zum Eintragen.'); }
   } else if (game === 'mtg' && r.name && !fastOn()) {
     lock = { name: r.name, list: r.list, tries: 0 };
     drawZones();
@@ -2227,7 +2248,7 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '31 (29.12.2026)';
+const VERSION = '32 (31.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 /* Zurück-Wischen: erst Großansicht schließen, dann Reiter zurück, App erst beim zweiten Mal auf der Startseite verlassen */
 let backAt = 0;
