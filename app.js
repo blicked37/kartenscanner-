@@ -39,7 +39,7 @@ const GAMES = {
     vars: ['Normal', '1. Auflage', 'Limitierte Auflage'],
     ocrLangs: 'eng',
     store: 'kb_ygo',
-    zones: [[.03, .6, .95, .22, 'code', 'Set-Nummer (über dem Textkasten)'], [.0, .86, .62, .14, 'pw', 'Passcode']],
+    zones: [[.03, .6, .95, .22, 'code', 'Set-Nummer (über dem Textkasten)'], [.0, .84, .62, .16, 'pw', 'Passcode']],
     fastZones: [[.03, .6, .95, .22, 'code', 'Set-Nummer (über dem Textkasten)']],
     hint: 'Karte ganz in den Rahmen, die Set-Nummer über dem Textkasten muss im oberen Kasten liegen.'
   }
@@ -519,7 +519,7 @@ $('hits').addEventListener('click', e => {
   if (e.target.id === 'btnNone') { resetScan(); return; }
   const b = e.target.closest('[data-h]'); if (!b) return;
   const h = hitList[+b.dataset.h];
-  if (swapHits) { swapHits = false; if (lastAdd) $('btnUndo').click(); addCard(h); addedUid = h?.uid || addedUid; showHits([]); return; } // Seltenheit tauschen, Scan läuft weiter
+  if (swapHits) { swapHits = false; if (lastAdd) $('btnUndo').click(); addCard(h); addedUid = h?.uid || addedUid; addedEn = h?.en || addedEn; showHits([]); return; } // Seltenheit tauschen, Scan läuft weiter
   addCard(h); addedUid = h?.uid || addedUid; resetScan(true); $('cam').scrollIntoView({ behavior: 'smooth' });
 });
 $('found').addEventListener('click', e => { const b = e.target.closest('[data-h]'); if (b) addCard(foundList[+b.dataset.h]); });
@@ -1904,7 +1904,7 @@ function findLines(Y, W, H) {
       if (x < o[0]) o[0] = x; if (y < o[1]) o[1] = y; if (x > o[2]) o[2] = x; if (y > o[3]) o[3] = y; o[4]++;
     }
     const comps = [];
-    for (const [x0, y0, x1, y1, a] of bb.values()) { const w = x1 - x0 + 1, h = y1 - y0 + 1; if (h > H * .05 && h < H * .4 && w < h * 4 && a > w * h * .12) comps.push([x0, y0, w, h]); } // auch zusammengewachsene Buchstaben
+    for (const [x0, y0, x1, y1, a] of bb.values()) { const w = x1 - x0 + 1, h = y1 - y0 + 1; if (h > H * .03 && h < H * .4 && w < h * 4 && a > w * h * .12) comps.push([x0, y0, w, h]); } // auch zusammengewachsene Buchstaben
     comps.sort((a, b) => a[0] - b[0]);
     const used = new Uint8Array(comps.length);
     for (let i = 0; i < comps.length; i++) {
@@ -1916,7 +1916,13 @@ function findLines(Y, W, H) {
         if (Math.abs((l[1] + l[3] / 2) - (d[1] + d[3] / 2)) < l[3] * .35 && d[3] / l[3] > .65 && d[3] / l[3] < 1.5) { ch.push(d); used[j] = 1; }
       }
       const est = ch.reduce((t, c) => t + Math.max(1, Math.round(c[2] / (c[3] * .7))), 0); // geschätzte Zeichenzahl
-      if (est >= 5) out.push({ pol, n: est, x0: Math.min(...ch.map(c => c[0])), y0: Math.min(...ch.map(c => c[1])), x1: Math.max(...ch.map(c => c[0] + c[2])), y1: Math.max(...ch.map(c => c[1] + c[3])) });
+      const hs = ch.map(c => c[3]), hm = hs.reduce((a, b) => a + b, 0) / hs.length, cv = Math.sqrt(hs.reduce((a, b) => a + (b - hm) ** 2, 0) / hs.length) / hm;
+      const bs = ch.map(c => c[1] + c[3]), bm = bs.reduce((a, b) => a + b, 0) / bs.length, bdev = Math.sqrt(bs.reduce((a, b) => a + (b - bm) ** 2, 0) / bs.length) / hm; // Grundlinie
+      const bx0 = Math.min(...ch.map(c => c[0])), bx1 = Math.max(...ch.map(c => c[0] + c[2])), by0 = Math.min(...ch.map(c => c[1])), by1 = Math.max(...ch.map(c => c[1] + c[3]));
+      let bsum = 0, bn = 0; for (let y = by0; y < by1; y += 2) for (let x = bx0; x < bx1; x += 2) { bsum += Y[y * W + x]; bn++; }
+      const bmean = bsum / Math.max(1, bn);
+      if (pol < 0 ? bmean > 150 : bmean < 70) continue; // helle Schrift nur auf dunklem Grund, dunkle nur auf hellem
+      if (est >= 5) out.push({ pol, cv, bdev, n: est, x0: Math.min(...ch.map(c => c[0])), y0: Math.min(...ch.map(c => c[1])), x1: Math.max(...ch.map(c => c[0] + c[2])), y1: Math.max(...ch.map(c => c[1] + c[3])) });
     }
   }
   return out;
@@ -1970,17 +1976,50 @@ function yTally() {
   const sum = new Map(); for (const v of yVotes) for (const [code, w] of v.m) sum.set(code, (sum.get(code) || 0) + w);
   return [...sum].sort((a, b) => b[1] - a[1]);
 }
+/* Passcode unscharf: 8 Ziffern mit höchstens einer falschen, oder 7 zusammenhängende, die nur in einen Passcode passen */
+let yPwList = null, yPwSize = 0;
+function yPwFuzzy(text) {
+  const D = DB.ygo, runs = (yFix(String(text).toUpperCase().replace(/\s/g, '')).match(/\d{7,9}/g) || []);
+  if (!yPwList || yPwSize !== D.byPw.size) { yPwList = [...D.byPw.keys()].map(k => String(k).padStart(8, '0')); yPwSize = D.byPw.size; }
+  for (const r of runs) {
+    for (const s8 of r.length === 9 ? [r.slice(0, 8), r.slice(1)] : r.length === 8 ? [r] : []) { if (D.byPw.has(+s8)) return D.byPw.get(+s8).i; }
+    const hit = new Set();
+    for (const pw of yPwList) {
+      if (r.length === 7) { if (pw.includes(r)) hit.add(pw); }
+      else { const s8 = r.slice(0, 8); let d = 0; for (let k = 0; k < 8 && d < 2; k++) if (pw[k] !== s8[k]) d++; if (d < 2) hit.add(pw); }
+      if (hit.size > 1) break;
+    }
+    if (hit.size === 1) return D.byPw.get(+[...hit][0]).i;
+  }
+  return null;
+}
+/* Set-Kürzel bekannt? Verwechsler (I/L/1, O/D/0, S/5, B/8, Z/2, G/6) gelten als gleich, 3 und 5 nicht */
+let yPreCanon = null, yPreSize = 0;
+const yCanon = t => t.replace(/[IL]/g, '1').replace(/[ODQU]/g, '0').replace(/S/g, '5').replace(/B/g, '8').replace(/Z/g, '2').replace(/G/g, '6');
+function yKnownPre(pre) {
+  const D = DB.ygo; if (!yPreCanon || yPreSize !== D.codes.size) { yPreCanon = new Set([...D.codes].map(yCanon)); yPreSize = D.codes.size; }
+  return yPreCanon.has(yCanon(pre));
+}
+/* grobe Set-Nummer aus einer Lesung (auch für Sets, die noch nicht in den Daten sind): RA0S-DEO24 -> RA05-DE024 */
+function yLoose(t) {
+  const m = String(t).toUpperCase().replace(/\s/g, '').match(/([A-Z0-9]{2,5})-?(DE|EN|G|E|D)([0-9OISBZQ]{3})/);
+  if (!m) return '';
+  let pre = m[1]; const k = pre.search(/\d/); if (k > 0) pre = pre.slice(0, k) + yFix(pre.slice(k)); // nach der ersten Ziffer nur Ziffern
+  if (!/^[A-Z]{1,4}\d{0,3}$/.test(pre)) return '';
+  return pre + '-' + m[2] + yFix(m[3]);
+}
 async function ygoFrame() {
   const D = DB.ygo, t0 = performance.now(), shots = [], frameM = new Map(), readings = [];
   const glyph = cycle % 2 ? 56 : 44; // abwechselnd zwei Größen – so unterscheiden sich die Lesungen der Bilder
-  let mean = 255, pw = null;
+  let mean = 255, pw = null, unknownSet = '';
   for (const z of activeZones('ygo')) {
     const src = await grab(z, spar() ? 1 : 2, true), W = src.width, H = src.height, Y = grayOf(src);
     let s = 0; for (let i = 0; i < Y.length; i += 7) s += Y[i]; mean = Math.min(mean, s / (Y.length / 7));
     const isPw = z[4] === 'pw';
     let ls = findLines(Y, W, H).filter(l => isPw ? l.x0 < W * .5 : l.n >= 6 && l.n <= 16);
-    ls.forEach(l => { l.score = -Math.abs(l.n - (isPw ? 8 : 10)) * .5 + (isPw ? -l.x0 / W : l.x1 / W) * 3 + (l.y1 / H) * (isPw ? 1 : 0); });
-    ls = ls.sort((a, b) => b.score - a.score).slice(0, isPw ? 1 : spar() ? 2 : 3);
+    // echte Schrift: gleich hohe Zeichen auf einer Grundlinie; Holo-Glitzer ergibt wilde Höhen
+    ls.forEach(l => { const rh = (l.y1 - l.y0) / H; l.score = -Math.max(0, Math.abs(l.n - (isPw ? 8 : 10)) - 4) * .5 + (isPw ? -l.x0 / W * 4 + l.y1 / H * 2 : l.x1 / W * 2) - l.cv * 6 - l.bdev * 6 - Math.max(0, rh - .14) * 25 - Math.max(0, .055 - rh) * 60; });
+    ls = ls.sort((a, b) => b.score - a.score).slice(0, isPw ? 2 : spar() ? 2 : 3);
     const w = await getOCR('code');
     await w.setParameters({ tessedit_char_whitelist: isPw ? '0123456789OILSB' : 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-', tessedit_pageseg_mode: '7', user_defined_dpi: '300' });
     for (const l of ls) {
@@ -1988,16 +2027,32 @@ async function ygoFrame() {
       const { data } = await w.recognize(cv);
       const text = data.text.trim(); cv.mean = mean;
       shots.push({ cv, label: isPw ? 'Passcode' : 'Set-Nummer?', text, conf: Math.round(data.confidence || 0) });
-      if (isPw) { const m = yFix(text.replace(/\s/g, '')).match(/\d{8}/); if (m && D.byPw.has(+m[0])) pw = D.byPw.get(+m[0]).i; continue; }
+      if (isPw) { const c = yPwFuzzy(text); if (c != null) pw = c; continue; }
       readings.push(text);
+      const sm = text.toUpperCase().replace(/\s/g, '').match(/([A-Z]{2,4}[0-9OS]{0,2})-(DE|EN)[0-9O]{3}/), lc = sm ? yLoose(sm[0]) : ''; // nur saubere Lesungen
+      if (lc && !yKnownPre(lc.split('-')[0])) { unknownSet = lc.split('-')[0]; continue; } // unbekanntes Set: nicht bei ähnlichen Sets raten
       for (const [code, d] of yFuzzy(text)) { const wgt = 1 - d / 2.4; if ((frameM.get(code) || 0) < wgt) frameM.set(code, wgt); }
     }
     if (!ls.length) { const cv = src; cv.mean = mean; shots.push({ cv, label: isPw ? 'Passcode' : 'Set-Nummer', text: '', conf: 0 }); }
   }
   cycle++;
-  if (pw != null) for (const [code, wgt] of frameM) if ((D.byCode.get(code) || []).some(p => p.card.i === pw)) frameM.set(code, wgt + .4);
-  const r = { list: [], sure: null, lang: '', shots, dark: mean < 60, ms: performance.now() - t0, readings, seen: frameM.size > 0 };
+  if (pw != null) for (const [code, wgt] of frameM) { if ((D.byCode.get(code) || []).some(p => p.card.i === pw)) frameM.set(code, wgt + .4); else frameM.delete(code); } // Passcode erkannt: fremde Karten raus
+  // Passcode erkannt, aber keine passende Set-Nummer (z. B. neue Ausgabe einer alten Karte): die Karte selbst bekommt eine Stimme
+  if (pw != null && ![...frameM].some(([code, wgt]) => wgt >= .5 && (D.byCode.get(code) || []).some(p => p.card.i === pw))) frameM.set('pw:' + pw, .7);
+  const loose = readings.map(yLoose).filter(Boolean);
+  const r = { list: [], sure: null, lang: '', shots, dark: mean < 60, ms: performance.now() - t0, readings, seen: frameM.size > 0, unknownSet };
   const pick = code => {
+    if (code.startsWith('pw:')) { // Karte über den Passcode, Set-Nummer evtl. noch unbekannt
+      const card = D.cards[+code.slice(3)], cnt = {};
+      for (const v of (still ? [{ codes: loose }] : yVotes)) for (const c of v.codes || []) cnt[c] = (cnt[c] || 0) + 1;
+      const best = Object.entries(cnt).sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)[0]?.[0] || '';
+      if (best && D.byCode.get(best)?.some(p => p.card === card)) return pick(best);
+      const pre = best.split('-')[0];
+      r.sure = { uid: (best || 'pw' + card.pw) + '|neu', de: card.de, en: card.en, edition: pre ? pre + ' (neue Ausgabe)' : 'Ausgabe unbekannt', edition_en: pre, setcode: pre, serie: '', nummer: best, seltenheit: '', year: '', date: '', vars: GAMES.ygo.vars, plang: /-(DE|G)/.test(best) ? 'Deutsch' : 'Englisch' };
+      r.alts = (D.byCard.get(card.i) || []).slice(0, 8).map(hitFromY); // bekannte Ausgaben zum Tauschen
+      r.list = [r.sure]; r.lang = r.sure.plang; r.code = best;
+      return;
+    }
     const raw = D.byCode.get(code) || [], seen = new Set();
     const ps = raw.filter(p => !seen.has(p.rar) && seen.add(p.rar)).sort((a, b) => yRank(a.rar) - yRank(b.rar)).map(hitFromY); // doppelte Einträge weg, normale Seltenheit zuerst
     r.list = ps; r.lang = /-(DE|G)/.test(code) ? 'Deutsch' : 'Englisch'; r.code = code;
@@ -2011,7 +2066,7 @@ async function ygoFrame() {
     r.votes = best.slice(0, 3);
     return r;
   }
-  if (frameM.size) yVotes.push({ t: performance.now(), m: frameM });
+  if (frameM.size || loose.length) yVotes.push({ t: performance.now(), m: frameM, codes: loose });
   const tally = yTally(); r.votes = tally.slice(0, 3);
   if (tally.length && tally[0][1] >= 1.4 && (!tally[1] || tally[0][1] - tally[1][1] >= .6)) { pick(tally[0][0]); r.voted = true; }
   return r;
@@ -2054,13 +2109,14 @@ function showLive(r) {
   const res = $('liveResult');
   if (r.sure) { res.textContent = '→ Erkannt: ' + ((r.sure.de && langPref() === 'Deutsch') ? r.sure.de : r.sure.en) + ' · ' + r.sure.edition + ' · ' + r.sure.nummer + (r.lang ? ' · ' + r.lang : ''); res.className = 'liveRes good'; }
   else if (r.list.length) { res.textContent = '→ ' + r.list.length + ' mögliche Karten – noch nicht eindeutig'; res.className = 'liveRes'; }
+  else if (r.unknownSet && !r.votes?.length) { res.textContent = '→ Set „' + r.unknownSet + '“ ist noch nicht in den Daten. Halte die Karte so, dass auch der Passcode unten links (8 Ziffern) im unteren Kasten liegt – dann erkennt die App sie daran.'; res.className = 'liveRes'; }
   else if (r.votes?.length) { res.textContent = '→ Sammle Lesungen: ' + r.votes.map(([c, w]) => c + ' (' + w.toFixed(1).replace('.', ',') + ')').join(' · ') + ' – kurz ruhig halten'; res.className = 'liveRes'; }
   else { res.textContent = '→ Noch keine Karte erkannt. ' + hint(); res.className = 'liveRes bad'; }
   $('liveAge').textContent = (r.ms ? (r.ms / 1000).toFixed(1).replace('.', ',') + ' s pro Leseversuch' + (spar() ? ' · Sparmodus' : '') + ' · ' : '') + new Date().toLocaleTimeString('de-DE');
 }
 
 /* ================= Kamera + Scan-Schleife ================= */
-let torchOK = false, darkCount = 0, lock = null, stream = null, scanning = false, paused = false, choosing = false, addedUid = null, torch = false, wake = null;
+let torchOK = false, darkCount = 0, lock = null, stream = null, scanning = false, paused = false, choosing = false, addedUid = null, addedEn = '', torch = false, wake = null;
 let prevKey = '', same = 0, empty = 0;
 $('btnStart').addEventListener('click', startCam);
 async function startCam() {
@@ -2116,7 +2172,7 @@ async function loop() {
     } else darkCount = 0;
     if (r.lang) lastLang = r.lang;
     const key = r.sure ? r.sure.uid : (r.list.length ? 'multi:' + r.list.slice(0, 3).map(h => h.uid).join(',') : '');
-    if (!key) { if (game !== 'ygo') cycle++; if (!r.seen && ++empty >= 3) { addedUid = null; prevKey = ''; same = 0; } continue; }
+    if (!key) { if (game !== 'ygo') cycle++; if (!r.seen && ++empty >= 3) { addedUid = null; addedEn = ''; prevKey = ''; same = 0; } continue; }
     empty = 0; same = key === prevKey ? same + 1 : 1; prevKey = key;
     if (same < 2 && !r.voted) { status('Erkannt? Kurz ruhig halten …'); continue; }
     if (r.voted) yVoteReset();
@@ -2126,12 +2182,12 @@ async function loop() {
 /* was mit einem Ergebnis passiert (live nach zweimal gleich, beim Foto sofort) */
 function act(r, photo) {
   if (r.sure) {
-    if ((r.sure.uid === addedUid || (game === 'ygo' && addedUid && addedUid.split('|')[0] === r.sure.uid.split('|')[0])) && !photo) { status('Schon eingetragen – nächste Karte.'); return; } // bei Yu-Gi-Oh! zählt die Set-Nummer, egal welche Seltenheit
+    if ((r.sure.uid === addedUid || (game === 'ygo' && addedUid && (addedUid.split('|')[0] === r.sure.uid.split('|')[0] || (addedEn && addedEn === r.sure.en)))) && !photo) { status('Schon eingetragen – nächste Karte.'); return; } // bei Yu-Gi-Oh! zählt die Set-Nummer, egal welche Seltenheit
     if ($('optAuto').checked) {
-      addCard(r.sure); addedUid = r.sure.uid; flash();
+      addCard(r.sure); addedUid = r.sure.uid; addedEn = r.sure.en || ''; flash();
       status('Eingetragen! Nächste Karte – oder dieselbe kurz rausnehmen, um sie nochmal zu zählen.');
       swapHits = !!r.alts?.length;
-      showHits(r.alts || [], r.alts?.length ? 'Eingetragen als ' + r.sure.seltenheit + '. Ist es eine andere Seltenheit? Antippen tauscht sie aus:' : '');
+      showHits(r.alts || [], r.alts?.length ? (r.sure.seltenheit ? 'Eingetragen als ' + r.sure.seltenheit + '. Ist es eine andere Seltenheit? Antippen tauscht sie aus:' : 'Eingetragen als neue Ausgabe ' + (r.sure.nummer || '') + ' (über den Passcode erkannt). Oder ist es eine dieser bekannten Ausgaben? Antippen tauscht sie aus:') : '');
     } else { choosing = true; showHits([r.sure, ...(r.alts || [])], 'Erkannt – antippen zum Eintragen.'); }
   } else if (game === 'mtg' && r.name && !fastOn()) {
     lock = { name: r.name, list: r.list, tries: 0 };
@@ -2198,12 +2254,12 @@ $('optLiveScan').addEventListener('change', () => { try { localStorage.setItem('
 function resetScan(quiet) {
   yVoteReset();
   lock = null; choosing = false; prevKey = ''; same = 0; empty = 0;
-  if (!quiet) addedUid = null;
+  if (!quiet) { addedUid = null; addedEn = ''; }
   showHits([]); drawZones(); $('live').hidden = true;
   if (!quiet) { msg(''); status(scanning ? 'Bereit – Karte in den Rahmen halten.' : ''); }
 }
 $('btnReset').addEventListener('click', () => resetScan());
-if (location.hash === '#debug') window.KSD = { grab, guideInVideo, getOCR, zones: () => activeZones(), setCycle: n => { cycle = n; }, yFuzzy, db: () => DB };
+if (location.hash === '#debug') window.KSD = { grab, guideInVideo, getOCR, zones: () => activeZones(), setCycle: n => { cycle = n; }, yFuzzy, db: () => DB, yLines: async i => { const z = activeZones('ygo')[i], src = await grab(z, 1, true), Y = grayOf(src); return { W: src.width, H: src.height, ls: findLines(Y, src.width, src.height) }; } };
 function flash() { $('guide').classList.add('hit'); setTimeout(() => $('guide').classList.remove('hit'), 700); }
 
 /* ================= Reiter ================= */
@@ -2248,7 +2304,7 @@ for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('c
 let startGame = 'pkmn'; try { startGame = localStorage.getItem('kb_game') || 'pkmn'; } catch {}
 setGame(GAMES[startGame] ? startGame : 'pkmn');
 
-const VERSION = '32 (31.12.2026)';
+const VERSION = '33 (31.12.2026)';
 $('ver').textContent = 'Version ' + VERSION;
 /* Zurück-Wischen: erst Großansicht schließen, dann Reiter zurück, App erst beim zweiten Mal auf der Startseite verlassen */
 let backAt = 0;
